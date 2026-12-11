@@ -23,6 +23,8 @@ import com.example.data.model.WalletTransfer
 import com.example.data.model.WalletType
 import com.example.data.sheets.BotWaCommandRow
 import com.example.data.sheets.GoogleSheetsClient
+import com.example.data.sheets.SheetAuditLogEntry
+import com.example.data.sheets.WorkspaceSyncSnapshot
 import com.example.util.Formatters
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -567,11 +569,19 @@ class FinanceRepository(
         if (hasAppsScript) {
             val scriptUrl = profile.appsScriptUrl.orEmpty()
             val sheetName = profile.sheetName?.ifBlank { "Transaksi" } ?: "Transaksi"
+            val actor = profile.displayName.ifBlank { profile.email.ifBlank { uid } }
+            val audit = SheetAuditLogEntry(
+                actor = actor,
+                action = if (isEdit) "UBAH_TRANSAKSI" else "TAMBAH_TRANSAKSI",
+                targetId = txId,
+                description = "${preparedTx.transactionType.labelId} • ${preparedTx.categoryName}: ${preparedTx.description} (${Formatters.formatRupiah(preparedTx.amount)})"
+            )
             val syncResult = sheetsClient.pushTransaction(
                 appsScriptUrl = scriptUrl,
                 spreadsheetId = profile.spreadsheetId,
                 sheetName = sheetName,
-                tx = preparedTx
+                tx = preparedTx,
+                auditLog = audit
             )
             return if (syncResult.isSuccess) {
                 val nowStr = Formatters.formatDateTimeId(System.currentTimeMillis())
@@ -658,11 +668,18 @@ class FinanceRepository(
             }
 
             if (profile?.hasAppsScript() == true && profile.autoSyncEnabled) {
+                val actor = profile.displayName.ifBlank { profile.email.ifBlank { uid } }
                 val res = sheetsClient.deleteTransaction(
                     appsScriptUrl = profile.appsScriptUrl.orEmpty(),
                     spreadsheetId = profile.spreadsheetId,
                     sheetName = profile.sheetName?.ifBlank { "Transaksi" } ?: "Transaksi",
-                    txId = transactionId
+                    txId = transactionId,
+                    auditLog = SheetAuditLogEntry(
+                        actor = actor,
+                        action = "HAPUS_TRANSAKSI",
+                        targetId = transactionId,
+                        description = "Menghapus transaksi dari DanaFlow"
+                    )
                 )
                 if (res.isSuccess) {
                     Result.success("Transaksi dihapus & diperbarui di Google Spreadsheet")
@@ -804,28 +821,77 @@ class FinanceRepository(
         )
     }
 
-    suspend fun pushAllToSheets(
-        userId: String,
-        transactions: List<FinancialTransaction>,
-        profile: UserProfile?
-    ): Result<Int> {
+    suspend fun syncWorkspaceToSheets(
+        profile: UserProfile?,
+        snapshot: WorkspaceSyncSnapshot
+    ): Result<Unit> {
         val uid = try {
             requireUserId()
         } catch (e: Exception) {
             return Result.failure(e)
         }
         val scriptUrl = profile?.appsScriptUrl?.trim().orEmpty()
+        if (scriptUrl.isEmpty() || profile?.hasAppsScript() != true) {
+            return Result.success(Unit)
+        }
+        val sheetName = profile.sheetName?.ifBlank { "Transaksi" } ?: "Transaksi"
+        val res = sheetsClient.syncWorkspace(
+            appsScriptUrl = scriptUrl,
+            spreadsheetId = profile.spreadsheetId,
+            sheetName = sheetName,
+            snapshot = snapshot
+        )
+        if (res.isSuccess) {
+            val nowStr = Formatters.formatDateTimeId(System.currentTimeMillis())
+            try {
+                withTimeout(3000L) {
+                    db.collection("users").document(uid).update(
+                        mapOf(
+                            "lastSyncedAt" to nowStr,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return res
+    }
+
+    suspend fun pushAllToSheets(
+        userId: String,
+        transactions: List<FinancialTransaction>,
+        profile: UserProfile?,
+        workspaceSnapshot: WorkspaceSyncSnapshot? = null
+    ): Result<Int> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        if (uid != userId) return Result.failure(IllegalStateException("Sesi pengguna berubah."))
+        val scriptUrl = profile?.appsScriptUrl?.trim().orEmpty()
         if (scriptUrl.isEmpty()) {
             return Result.failure(IllegalArgumentException("Isi URL Web App Google Apps Script di Pengaturan terlebih dahulu."))
         }
         val sheetName = profile?.sheetName?.ifBlank { "Transaksi" } ?: "Transaksi"
-        val res = sheetsClient.syncAllTransactions(
-            appsScriptUrl = scriptUrl,
-            spreadsheetId = profile?.spreadsheetId,
-            sheetName = sheetName,
-            transactions = transactions
-        )
-        if (res.isSuccess) {
+        val fullRes: Result<Int> = if (workspaceSnapshot != null) {
+            val syncRes = sheetsClient.syncWorkspace(
+                appsScriptUrl = scriptUrl,
+                spreadsheetId = profile?.spreadsheetId,
+                sheetName = sheetName,
+                snapshot = workspaceSnapshot
+            )
+            if (syncRes.isSuccess) Result.success(transactions.size) else Result.failure(syncRes.exceptionOrNull()!!)
+        } else {
+            sheetsClient.syncAllTransactions(
+                appsScriptUrl = scriptUrl,
+                spreadsheetId = profile?.spreadsheetId,
+                sheetName = sheetName,
+                transactions = transactions
+            )
+        }
+        if (fullRes.isSuccess) {
             val nowStr = Formatters.formatDateTimeId(System.currentTimeMillis())
             try {
                 val batch = db.batch()
@@ -850,7 +916,7 @@ class FinanceRepository(
             } catch (_: Exception) {
             }
         }
-        return res
+        return fullRes
     }
 
     suspend fun pullFromSheets(

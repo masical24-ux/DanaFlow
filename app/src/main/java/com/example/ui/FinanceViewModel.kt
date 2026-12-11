@@ -28,6 +28,8 @@ import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.ThemePreferences
 import com.example.data.repository.FinanceRepository
 import com.example.data.sheets.BotWaCommandRow
+import com.example.data.sheets.SheetAuditLogEntry
+import com.example.data.sheets.WorkspaceSyncSnapshot
 import com.example.export.ReportData
 import com.example.export.ReportPeriod
 import com.example.util.DuplicateMatchResult
@@ -158,6 +160,16 @@ class FinanceViewModel(
     val botCommandReply: StateFlow<String?> = _botCommandReply.asStateFlow()
 
     private var activeBotCommandId: String? = null
+    private val workspaceSyncMutex = Mutex()
+    private val pendingAuditLogs = mutableListOf<SheetAuditLogEntry>()
+    private var pendingSyncAllTabs = false
+    private var pendingSyncWallets = false
+    private var pendingSyncSavings = false
+    private var pendingSyncRecurring = false
+    private var pendingSyncTransfers = false
+    private var pendingSyncClosures = false
+    private var pendingSyncCategories = false
+    private var workspaceSyncJob: kotlinx.coroutines.Job? = null
 
     val themeMode: StateFlow<ThemeMode> = themePreferences.themeMode
         .stateIn(
@@ -664,6 +676,7 @@ class FinanceViewModel(
             result.fold(
                 onSuccess = { outcome ->
                     _events.tryEmit(SnackbarEvent(outcome.message, isError = false))
+                    triggerAutoWorkspaceSync(syncWallets = true)
                     onSuccess()
                 },
                 onFailure = { err ->
@@ -696,6 +709,7 @@ class FinanceViewModel(
             result.fold(
                 onSuccess = { msg ->
                     _events.tryEmit(SnackbarEvent(msg, isError = false))
+                    triggerAutoWorkspaceSync(syncWallets = true)
                     onSuccess()
                 },
                 onFailure = { err ->
@@ -722,6 +736,12 @@ class FinanceViewModel(
             result.fold(
                 onSuccess = {
                     _events.tryEmit(SnackbarEvent("Kategori \"$name\" berhasil disimpan"))
+                    triggerAutoWorkspaceSync(
+                        syncCategories = true,
+                        auditAction = if (categoryId.isNullOrBlank()) "TAMBAH_KATEGORI" else "UBAH_KATEGORI",
+                        auditTargetId = categoryId ?: name,
+                        auditDescription = "Kategori ${type.labelId}: $name"
+                    )
                     onSuccess()
                 },
                 onFailure = { err ->
@@ -737,7 +757,15 @@ class FinanceViewModel(
             val result = repository.deleteCategory(currentUserId, categoryId)
             _isBusy.value = false
             result.fold(
-                onSuccess = { _events.tryEmit(SnackbarEvent("Kategori \"$categoryName\" dihapus")) },
+                onSuccess = {
+                    _events.tryEmit(SnackbarEvent("Kategori \"$categoryName\" dihapus"))
+                    triggerAutoWorkspaceSync(
+                        syncCategories = true,
+                        auditAction = "HAPUS_KATEGORI",
+                        auditTargetId = categoryId,
+                        auditDescription = "Menghapus kategori $categoryName"
+                    )
+                },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus kategori", isError = true)) }
             )
         }
@@ -783,11 +811,34 @@ class FinanceViewModel(
             _isBusy.value = true
             val list = (transactionsState.value as? UiState.Success)?.data ?: emptyList()
             val profile = (userProfileState.value as? UiState.Success)?.data
-            val result = repository.pushAllToSheets(currentUserId, list, profile)
+            val fullSnapshot = buildWorkspaceSnapshot(
+                includeAllTabs = true,
+                transactions = list,
+                auditLogs = listOf(
+                    SheetAuditLogEntry(
+                        actor = currentActorName(profile),
+                        action = "BACKUP_SEMUA_DATA",
+                        targetId = profile?.spreadsheetId.orEmpty().ifBlank { "spreadsheet" },
+                        description = "Sinkron penuh ${list.size} transaksi beserta Dompet, Tabungan, Tagihan, Transfer, Tutup Buku & Kategori"
+                    )
+                )
+            )
+            val result = repository.pushAllToSheets(
+                userId = currentUserId,
+                transactions = list,
+                profile = profile,
+                workspaceSnapshot = fullSnapshot
+            )
             _isBusy.value = false
             result.fold(
-                onSuccess = { count -> _events.tryEmit(SnackbarEvent("Berhasil mencadangkan $count transaksi ke Google Spreadsheet")) },
-                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal backup ke Sheets", isError = true)) }
+                onSuccess = { count ->
+                    _events.tryEmit(
+                        SnackbarEvent("Semua data ($count transaksi, dompet, tabungan, tagihan, transfer & tutup buku) berhasil dicatat ke Spreadsheet")
+                    )
+                },
+                onFailure = { err ->
+                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal backup ke Sheets", isError = true))
+                }
             )
         }
     }
@@ -803,6 +854,12 @@ class FinanceViewModel(
             result.fold(
                 onSuccess = { imported ->
                     val msg = if (imported > 0) {
+                        triggerAutoWorkspaceSync(
+                            syncWallets = true,
+                            auditAction = "IMPOR_SHEETS",
+                            auditTargetId = profile?.sheetName ?: "Transaksi",
+                            auditDescription = "Mengimpor $imported transaksi dari Google Spreadsheet"
+                        )
                         "Berhasil mengimpor $imported transaksi baru dari Google Spreadsheet"
                     } else {
                         "Semua transaksi dari Google Spreadsheet sudah tersinkron"
@@ -847,6 +904,12 @@ class FinanceViewModel(
             res.fold(
                 onSuccess = {
                     _events.tryEmit(SnackbarEvent("Target tabungan \"$title\" disimpan"))
+                    triggerAutoWorkspaceSync(
+                        syncSavings = true,
+                        auditAction = if (goalId.isNullOrBlank()) "TAMBAH_TARGET_TABUNGAN" else "UBAH_TARGET_TABUNGAN",
+                        auditTargetId = goalId ?: title,
+                        auditDescription = "Target $title sebesar ${Formatters.formatRupiah(targetAmount)}"
+                    )
                     onSuccess()
                 },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan target", isError = true)) }
@@ -860,7 +923,15 @@ class FinanceViewModel(
             val res = repository.deleteSavingsGoal(currentUserId, goalId)
             _isBusy.value = false
             res.fold(
-                onSuccess = { _events.tryEmit(SnackbarEvent("Target \"$title\" dihapus")) },
+                onSuccess = {
+                    _events.tryEmit(SnackbarEvent("Target \"$title\" dihapus"))
+                    triggerAutoWorkspaceSync(
+                        syncSavings = true,
+                        auditAction = "HAPUS_TARGET_TABUNGAN",
+                        auditTargetId = goalId,
+                        auditDescription = "Menghapus target tabungan $title"
+                    )
+                },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus target", isError = true)) }
             )
         }
@@ -889,6 +960,12 @@ class FinanceViewModel(
                 onSuccess = {
                     val label = if (entryType == SavingsEntryType.DEPOSIT) "Setoran" else "Penarikan"
                     _events.tryEmit(SnackbarEvent("$label ${Formatters.formatRupiah(amount)} untuk ${goal.title} berhasil dicatat"))
+                    triggerAutoWorkspaceSync(
+                        syncSavings = true,
+                        auditAction = if (entryType == SavingsEntryType.DEPOSIT) "SETOR_TABUNGAN" else "TARIK_TABUNGAN",
+                        auditTargetId = goal.id,
+                        auditDescription = "$label ${Formatters.formatRupiah(amount)} untuk ${goal.title}"
+                    )
                     onSuccess()
                 },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mencatat mutasi tabungan", isError = true)) }
@@ -935,6 +1012,12 @@ class FinanceViewModel(
             res.fold(
                 onSuccess = {
                     _events.tryEmit(SnackbarEvent("Jadwal \"$title\" disimpan"))
+                    triggerAutoWorkspaceSync(
+                        syncRecurring = true,
+                        auditAction = if (existingId.isNullOrBlank()) "TAMBAH_TAGIHAN" else "UBAH_TAGIHAN",
+                        auditTargetId = existingId ?: title,
+                        auditDescription = "${templateKind.labelId}: $title (${Formatters.formatRupiah(amount)} / ${frequency.labelId})"
+                    )
                     onSuccess()
                 },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan jadwal", isError = true)) }
@@ -944,9 +1027,18 @@ class FinanceViewModel(
 
     fun toggleRecurringActive(ruleId: String, active: Boolean) {
         viewModelScope.launch {
-            repository.toggleRecurringActive(currentUserId, ruleId, active).onFailure { err ->
-                _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mengubah status jadwal", isError = true))
-            }
+            repository.toggleRecurringActive(currentUserId, ruleId, active)
+                .onSuccess {
+                    triggerAutoWorkspaceSync(
+                        syncRecurring = true,
+                        auditAction = if (active) "AKTIFKAN_TAGIHAN" else "NONAKTIFKAN_TAGIHAN",
+                        auditTargetId = ruleId,
+                        auditDescription = "Status tagihan diubah menjadi ${if (active) "Aktif" else "Nonaktif"}"
+                    )
+                }
+                .onFailure { err ->
+                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mengubah status jadwal", isError = true))
+                }
         }
     }
 
@@ -956,7 +1048,15 @@ class FinanceViewModel(
             val res = repository.deleteRecurringTransaction(currentUserId, ruleId)
             _isBusy.value = false
             res.fold(
-                onSuccess = { _events.tryEmit(SnackbarEvent("Jadwal \"$title\" dihapus")) },
+                onSuccess = {
+                    _events.tryEmit(SnackbarEvent("Jadwal \"$title\" dihapus"))
+                    triggerAutoWorkspaceSync(
+                        syncRecurring = true,
+                        auditAction = "HAPUS_TAGIHAN",
+                        auditTargetId = ruleId,
+                        auditDescription = "Menghapus jadwal tagihan $title"
+                    )
+                },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus jadwal", isError = true)) }
             )
         }
@@ -975,7 +1075,16 @@ class FinanceViewModel(
             val res = repository.executeRecurringTransaction(currentUserId, rule, profile)
             _isBusy.value = false
             res.fold(
-                onSuccess = { _events.tryEmit(SnackbarEvent("\"${rule.title}\" dicatat & jadwal diperbarui")) },
+                onSuccess = {
+                    _events.tryEmit(SnackbarEvent("\"${rule.title}\" dicatat & jadwal diperbarui"))
+                    triggerAutoWorkspaceSync(
+                        syncWallets = true,
+                        syncRecurring = true,
+                        auditAction = "EKSEKUSI_TAGIHAN",
+                        auditTargetId = rule.id,
+                        auditDescription = "Mencatat tagihan ${rule.title} (${Formatters.formatRupiah(rule.amount)})"
+                    )
+                },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mencatat jadwal", isError = true)) }
             )
         }
@@ -1049,7 +1158,15 @@ class FinanceViewModel(
             )
             _isBusy.value = false
             res.fold(
-                onSuccess = { _events.tryEmit(SnackbarEvent("Dompet \"$name\" disimpan")) },
+                onSuccess = {
+                    _events.tryEmit(SnackbarEvent("Dompet \"$name\" disimpan"))
+                    triggerAutoWorkspaceSync(
+                        syncWallets = true,
+                        auditAction = if (walletId.isNullOrBlank()) "TAMBAH_DOMPET" else "UBAH_DOMPET",
+                        auditTargetId = walletId ?: name,
+                        auditDescription = "Dompet $name (${walletType.labelId}) saldo awal ${Formatters.formatRupiah(initialBalance)}"
+                    )
+                },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan dompet", isError = true)) }
             )
         }
@@ -1065,7 +1182,15 @@ class FinanceViewModel(
             val res = repository.deleteWallet(currentUserId, wallet.id)
             _isBusy.value = false
             res.fold(
-                onSuccess = { _events.tryEmit(SnackbarEvent("Dompet \"${wallet.name}\" dihapus")) },
+                onSuccess = {
+                    _events.tryEmit(SnackbarEvent("Dompet \"${wallet.name}\" dihapus"))
+                    triggerAutoWorkspaceSync(
+                        syncWallets = true,
+                        auditAction = "HAPUS_DOMPET",
+                        auditTargetId = wallet.id,
+                        auditDescription = "Menghapus dompet ${wallet.name}"
+                    )
+                },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus dompet", isError = true)) }
             )
         }
@@ -1103,6 +1228,13 @@ class FinanceViewModel(
                             "Transfer ${Formatters.formatRupiah(amount)} dari ${fromWallet.name} ke ${toWallet.name} dicatat"
                         )
                     )
+                    triggerAutoWorkspaceSync(
+                        syncWallets = true,
+                        syncTransfers = true,
+                        auditAction = "TRANSFER_DOMPET",
+                        auditTargetId = "${fromWallet.id}->${toWallet.id}",
+                        auditDescription = "Transfer ${Formatters.formatRupiah(amount)} dari ${fromWallet.name} ke ${toWallet.name}"
+                    )
                     onSuccess()
                 },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mencatat transfer", isError = true)) }
@@ -1120,7 +1252,16 @@ class FinanceViewModel(
             val res = repository.deleteWalletTransfer(currentUserId, transfer.id)
             _isBusy.value = false
             res.fold(
-                onSuccess = { _events.tryEmit(SnackbarEvent("Riwayat transfer dihapus")) },
+                onSuccess = {
+                    _events.tryEmit(SnackbarEvent("Riwayat transfer dihapus"))
+                    triggerAutoWorkspaceSync(
+                        syncWallets = true,
+                        syncTransfers = true,
+                        auditAction = "HAPUS_TRANSFER_DOMPET",
+                        auditTargetId = transfer.id,
+                        auditDescription = "Menghapus transfer ${Formatters.formatRupiah(transfer.amount)}"
+                    )
+                },
                 onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus transfer", isError = true)) }
             )
         }
@@ -1163,6 +1304,12 @@ class FinanceViewModel(
                         "Kunci periode ${summary.periodLabel} dibuka kembali dengan otorisasi."
                     }
                     _events.tryEmit(SnackbarEvent(actionMsg))
+                    triggerAutoWorkspaceSync(
+                        syncClosures = true,
+                        auditAction = if (locked) "TUTUP_BUKU" else "BUKA_TUTUP_BUKU",
+                        auditTargetId = summary.monthKey,
+                        auditDescription = "${summary.periodLabel} • Saldo Akhir ${Formatters.formatRupiah(summary.endingBalance)}"
+                    )
                 },
                 onFailure = { err ->
                     _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal memperbarui status tutup buku", isError = true))
@@ -1445,6 +1592,158 @@ class FinanceViewModel(
                 onSuccess()
             }
         )
+    }
+
+    private fun currentActorName(profile: UserProfile?): String =
+        profile?.displayName?.ifBlank { profile.email }?.ifBlank { initialDisplayName } ?: initialDisplayName
+
+    private fun buildWorkspaceSnapshot(
+        includeAllTabs: Boolean = false,
+        transactions: List<FinancialTransaction>? = null,
+        syncWallets: Boolean = false,
+        syncSavings: Boolean = false,
+        syncRecurring: Boolean = false,
+        syncTransfers: Boolean = false,
+        syncClosures: Boolean = false,
+        syncCategories: Boolean = false,
+        auditLogs: List<SheetAuditLogEntry> = emptyList()
+    ): WorkspaceSyncSnapshot {
+        val txs = if (includeAllTabs) {
+            transactions ?: (transactionsState.value as? UiState.Success)?.data ?: emptyList()
+        } else {
+            transactions
+        }
+        val wallets = if (includeAllTabs || syncWallets) {
+            walletStatuses.value.map { it.wallet to it.currentBalance }
+        } else {
+            null
+        }
+        val savingsGoals = if (includeAllTabs || syncSavings) {
+            (savingsGoalsState.value as? UiState.Success)?.data ?: emptyList()
+        } else {
+            null
+        }
+        val savingsEntries = if (includeAllTabs || syncSavings) {
+            (savingsEntriesState.value as? UiState.Success)?.data ?: emptyList()
+        } else {
+            null
+        }
+        val recurringRules = if (includeAllTabs || syncRecurring) {
+            (recurringTransactionsState.value as? UiState.Success)?.data ?: emptyList()
+        } else {
+            null
+        }
+        val transfers = if (includeAllTabs || syncTransfers) {
+            (walletTransfersState.value as? UiState.Success)?.data ?: emptyList()
+        } else {
+            null
+        }
+        val closures = if (includeAllTabs || syncClosures) {
+            (monthlyClosuresState.value as? UiState.Success)?.data ?: emptyList()
+        } else {
+            null
+        }
+        val categories = if (includeAllTabs || syncCategories) {
+            (categoriesState.value as? UiState.Success)?.data ?: emptyList()
+        } else {
+            null
+        }
+        return WorkspaceSyncSnapshot(
+            transactions = txs,
+            walletBalances = wallets,
+            savingsGoals = savingsGoals,
+            savingsEntries = savingsEntries,
+            recurringRules = recurringRules,
+            walletTransfers = transfers,
+            monthlyClosures = closures,
+            categories = categories,
+            auditLogs = auditLogs
+        )
+    }
+
+    private fun triggerAutoWorkspaceSync(
+        syncAllTabs: Boolean = false,
+        syncWallets: Boolean = false,
+        syncSavings: Boolean = false,
+        syncRecurring: Boolean = false,
+        syncTransfers: Boolean = false,
+        syncClosures: Boolean = false,
+        syncCategories: Boolean = false,
+        auditAction: String? = null,
+        auditTargetId: String = "",
+        auditDescription: String = ""
+    ) {
+        val profile = (userProfileState.value as? UiState.Success)?.data ?: return
+        if (!profile.hasAppsScript() || !profile.autoSyncEnabled) return
+
+        viewModelScope.launch {
+            workspaceSyncMutex.withLock {
+                if (syncAllTabs) pendingSyncAllTabs = true
+                if (syncWallets) pendingSyncWallets = true
+                if (syncSavings) pendingSyncSavings = true
+                if (syncRecurring) pendingSyncRecurring = true
+                if (syncTransfers) pendingSyncTransfers = true
+                if (syncClosures) pendingSyncClosures = true
+                if (syncCategories) pendingSyncCategories = true
+                if (!auditAction.isNullOrBlank()) {
+                    pendingAuditLogs.add(
+                        SheetAuditLogEntry(
+                            actor = currentActorName(profile),
+                            action = auditAction,
+                            targetId = auditTargetId,
+                            description = auditDescription
+                        )
+                    )
+                }
+                if (workspaceSyncJob?.isActive == true) return@withLock
+                workspaceSyncJob = viewModelScope.launch {
+                    kotlinx.coroutines.delay(450L)
+                    while (true) {
+                        val snapshotToPush: WorkspaceSyncSnapshot?
+                        val latestProfile = (userProfileState.value as? UiState.Success)?.data
+                        workspaceSyncMutex.withLock {
+                            if (latestProfile == null || !latestProfile.hasAppsScript() || !latestProfile.autoSyncEnabled) {
+                                pendingAuditLogs.clear()
+                                pendingSyncAllTabs = false
+                                pendingSyncWallets = false
+                                pendingSyncSavings = false
+                                pendingSyncRecurring = false
+                                pendingSyncTransfers = false
+                                pendingSyncClosures = false
+                                pendingSyncCategories = false
+                                return@launch
+                            }
+                            val hasWork = pendingSyncAllTabs || pendingSyncWallets || pendingSyncSavings ||
+                                pendingSyncRecurring || pendingSyncTransfers || pendingSyncClosures ||
+                                pendingSyncCategories || pendingAuditLogs.isNotEmpty()
+                            if (!hasWork) return@launch
+
+                            snapshotToPush = buildWorkspaceSnapshot(
+                                includeAllTabs = pendingSyncAllTabs,
+                                syncWallets = pendingSyncWallets,
+                                syncSavings = pendingSyncSavings,
+                                syncRecurring = pendingSyncRecurring,
+                                syncTransfers = pendingSyncTransfers,
+                                syncClosures = pendingSyncClosures,
+                                syncCategories = pendingSyncCategories,
+                                auditLogs = pendingAuditLogs.toList()
+                            )
+                            pendingAuditLogs.clear()
+                            pendingSyncAllTabs = false
+                            pendingSyncWallets = false
+                            pendingSyncSavings = false
+                            pendingSyncRecurring = false
+                            pendingSyncTransfers = false
+                            pendingSyncClosures = false
+                            pendingSyncCategories = false
+                        }
+                        if (snapshotToPush != null) {
+                            repository.syncWorkspaceToSheets(latestProfile, snapshotToPush)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private companion object {

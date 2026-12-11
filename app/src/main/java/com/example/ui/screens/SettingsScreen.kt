@@ -580,11 +580,11 @@ fun SettingsScreen(
                                 .padding(end = 10.dp)
                         ) {
                             Text(
-                                text = "Sinkronisasi Otomatis",
+                                text = "Sinkronisasi Otomatis Semua Data",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                             )
                             Text(
-                                text = "Kirim otomatis saat simpan, edit, atau hapus",
+                                text = "Catat otomatis transaksi, dompet, tabungan, tagihan, transfer, tutup buku & audit log",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -652,7 +652,7 @@ fun SettingsScreen(
                         ) {
                             Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Backup", maxLines = 1, softWrap = false)
+                            Text("Backup Semua", maxLines = 1, softWrap = false)
                         }
 
                         OutlinedButton(

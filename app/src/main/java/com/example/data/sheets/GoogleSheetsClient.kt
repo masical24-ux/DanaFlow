@@ -1,7 +1,15 @@
 package com.example.data.sheets
 
 import com.example.data.model.FinancialTransaction
+import com.example.data.model.MonthlyClosure
+import com.example.data.model.RecurringTransaction
+import com.example.data.model.SavingsEntry
+import com.example.data.model.SavingsEntryType
+import com.example.data.model.SavingsGoal
+import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
+import com.example.data.model.Wallet
+import com.example.data.model.WalletTransfer
 import com.example.util.Formatters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,6 +38,26 @@ data class BotWaCommandRow(
     val sender: String,
     val command: String,
     val receivedAt: String
+)
+
+data class SheetAuditLogEntry(
+    val actor: String,
+    val action: String,
+    val targetId: String,
+    val description: String,
+    val timestampStr: String = Formatters.formatDateTimeId(System.currentTimeMillis())
+)
+
+data class WorkspaceSyncSnapshot(
+    val transactions: List<FinancialTransaction>? = null,
+    val walletBalances: List<Pair<Wallet, Long>>? = null,
+    val savingsGoals: List<SavingsGoal>? = null,
+    val savingsEntries: List<SavingsEntry>? = null,
+    val recurringRules: List<RecurringTransaction>? = null,
+    val walletTransfers: List<WalletTransfer>? = null,
+    val monthlyClosures: List<MonthlyClosure>? = null,
+    val categories: List<TransactionCategory>? = null,
+    val auditLogs: List<SheetAuditLogEntry> = emptyList()
 )
 
 class GoogleSheetsClient {
@@ -119,7 +147,8 @@ class GoogleSheetsClient {
         appsScriptUrl: String,
         spreadsheetId: String?,
         sheetName: String,
-        tx: FinancialTransaction
+        tx: FinancialTransaction,
+        auditLog: SheetAuditLogEntry? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val trimmedUrl = appsScriptUrl.trim()
@@ -132,6 +161,7 @@ class GoogleSheetsClient {
                 put("spreadsheetId", spreadsheetId?.trim().orEmpty())
                 put("sheetName", sheetName.ifBlank { "Transaksi" })
                 put("transaction", txJson)
+                if (auditLog != null) put("auditLog", auditLogToJson(auditLog))
             }
             executePost(trimmedUrl, payload)
         } catch (e: Exception) {
@@ -143,7 +173,8 @@ class GoogleSheetsClient {
         appsScriptUrl: String,
         spreadsheetId: String?,
         sheetName: String,
-        txId: String
+        txId: String,
+        auditLog: SheetAuditLogEntry? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val trimmedUrl = appsScriptUrl.trim()
@@ -155,6 +186,7 @@ class GoogleSheetsClient {
                 put("spreadsheetId", spreadsheetId?.trim().orEmpty())
                 put("sheetName", sheetName.ifBlank { "Transaksi" })
                 put("transactionId", txId)
+                if (auditLog != null) put("auditLog", auditLogToJson(auditLog))
             }
             executePost(trimmedUrl, payload)
         } catch (e: Exception) {
@@ -166,7 +198,8 @@ class GoogleSheetsClient {
         appsScriptUrl: String,
         spreadsheetId: String?,
         sheetName: String,
-        transactions: List<FinancialTransaction>
+        transactions: List<FinancialTransaction>,
+        auditLog: SheetAuditLogEntry? = null
     ): Result<Int> = withContext(Dispatchers.IO) {
         try {
             val trimmedUrl = appsScriptUrl.trim()
@@ -180,11 +213,227 @@ class GoogleSheetsClient {
                 put("spreadsheetId", spreadsheetId?.trim().orEmpty())
                 put("sheetName", sheetName.ifBlank { "Transaksi" })
                 put("transactions", arr)
+                if (auditLog != null) put("auditLog", auditLogToJson(auditLog))
             }
             val res = executePost(trimmedUrl, payload)
             if (res.isSuccess) Result.success(transactions.size) else Result.failure(res.exceptionOrNull()!!)
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun syncWorkspace(
+        appsScriptUrl: String,
+        spreadsheetId: String?,
+        sheetName: String,
+        snapshot: WorkspaceSyncSnapshot
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val trimmedUrl = appsScriptUrl.trim()
+            if (!validateHttpsUrl(trimmedUrl)) {
+                return@withContext Result.failure(IllegalArgumentException("URL Apps Script Web App tidak valid atau kosong."))
+            }
+            val payload = buildWorkspacePayloadJson(
+                spreadsheetId = spreadsheetId,
+                sheetName = sheetName,
+                snapshot = snapshot
+            )
+            val res = executePost(trimmedUrl, payload)
+            if (res.isFailure) {
+                val msg = res.exceptionOrNull()?.message.orEmpty()
+                if (msg.contains("Action tidak dikenal", ignoreCase = true) &&
+                    msg.contains("syncWorkspace", ignoreCase = true)
+                ) {
+                    // Fallback: older setup.gs only understands syncAll for Transaksi
+                    if (snapshot.transactions != null) {
+                        val txRes = syncAllTransactions(
+                            appsScriptUrl = trimmedUrl,
+                            spreadsheetId = spreadsheetId,
+                            sheetName = sheetName,
+                            transactions = snapshot.transactions
+                        )
+                        if (txRes.isSuccess) {
+                            return@withContext Result.failure(
+                                IllegalStateException(
+                                    "Transaksi tersinkron, namun kode Apps Script di Spreadsheet Anda masih versi lama. Salin & deploy ulang skrip terbaru dari menu Panduan agar Dompet, Tabungan, Tagihan, Transfer, Tutup Buku, Kategori & AuditLog ikut tercatat."
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            res
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    internal fun buildWorkspacePayloadJson(
+        spreadsheetId: String?,
+        sheetName: String,
+        snapshot: WorkspaceSyncSnapshot
+    ): JSONObject = toJsonObject(buildWorkspacePayloadMap(spreadsheetId, sheetName, snapshot))
+
+    internal fun buildWorkspacePayloadMap(
+        spreadsheetId: String?,
+        sheetName: String,
+        snapshot: WorkspaceSyncSnapshot
+    ): Map<String, Any> {
+        val map = linkedMapOf<String, Any>(
+            "action" to "syncWorkspace",
+            "spreadsheetId" to spreadsheetId?.trim().orEmpty(),
+            "sheetName" to sheetName.ifBlank { "Transaksi" }
+        )
+
+        snapshot.transactions?.let { list ->
+            map["transactions"] = list.map { transactionToMap(it) }
+        }
+        snapshot.walletBalances?.let { list ->
+            map["wallets"] = list.map { (w, currentBalance) ->
+                mapOf(
+                    "id" to w.id,
+                    "nama" to w.name,
+                    "jenis" to w.walletTypeEnum.labelId,
+                    "saldoAwal" to w.initialBalance,
+                    "saldoSaatIni" to currentBalance,
+                    "aktif" to "Ya",
+                    "catatan" to if (w.defaultWallet) "Dompet Utama" else "Dompet Tambahan"
+                )
+            }
+        }
+        snapshot.savingsGoals?.let { list ->
+            map["savingsGoals"] = list.map { g ->
+                val statusLabel = if (g.currentAmount >= g.targetAmount && g.targetAmount > 0L) {
+                    "Tercapai (100%)"
+                } else {
+                    "Berjalan (${g.progressPercent}%)"
+                }
+                mapOf(
+                    "id" to g.id,
+                    "namaTarget" to g.title,
+                    "targetNominal" to g.targetAmount,
+                    "terkumpul" to g.currentAmount,
+                    "tenggat" to g.deadlineFormatted,
+                    "status" to statusLabel,
+                    "catatan" to g.notes.orEmpty()
+                )
+            }
+        }
+        snapshot.savingsEntries?.let { list ->
+            map["savingsEntries"] = list.map { e ->
+                mapOf(
+                    "id" to e.id,
+                    "tanggal" to e.dateFormatted,
+                    "targetTabungan" to e.goalTitle,
+                    "jenis" to SavingsEntryType.fromRaw(e.entryType).labelId,
+                    "nominal" to e.amount,
+                    "catatan" to e.note.orEmpty()
+                )
+            }
+        }
+        snapshot.recurringRules?.let { list ->
+            map["recurringRules"] = list.map { r ->
+                mapOf(
+                    "id" to r.id,
+                    "judul" to r.title,
+                    "template" to r.templateKindEnum.labelId,
+                    "jenis" to r.transactionType.labelId,
+                    "kategori" to r.categoryName,
+                    "nominal" to r.amount,
+                    "metode" to r.paymentMethod,
+                    "frekuensi" to r.frequencyEnum.labelId,
+                    "jatuhTempo" to r.nextDueFormatted,
+                    "autoCatat" to if (r.autoCreateEnabled) "Ya" else "Tidak",
+                    "aktif" to if (r.active) "Ya" else "Nonaktif",
+                    "catatan" to r.notes.orEmpty()
+                )
+            }
+        }
+        snapshot.walletTransfers?.let { list ->
+            map["walletTransfers"] = list.map { t ->
+                mapOf(
+                    "id" to t.id,
+                    "tanggal" to t.dateFormatted,
+                    "dariDompet" to t.fromWalletName,
+                    "keDompet" to t.toWalletName,
+                    "nominal" to t.amount,
+                    "catatan" to t.note.orEmpty()
+                )
+            }
+        }
+        snapshot.monthlyClosures?.let { list ->
+            map["monthlyClosures"] = list.map { c ->
+                mapOf(
+                    "periode" to c.monthKey,
+                    "labelPeriode" to c.periodLabel,
+                    "statusKunci" to if (c.locked) "Terkunci" else "Dibuka",
+                    "totalPemasukan" to c.totalIncomeSnapshot,
+                    "totalPengeluaran" to c.totalExpenseSnapshot,
+                    "saldoAkhir" to c.endingBalanceSnapshot,
+                    "ditutupOleh" to c.closedByName,
+                    "catatan" to c.note.orEmpty()
+                )
+            }
+        }
+        snapshot.categories?.let { list ->
+            map["categories"] = list.map { k ->
+                mapOf(
+                    "id" to k.id,
+                    "nama" to k.name,
+                    "jenis" to k.transactionType.labelId,
+                    "ikon" to k.iconKey,
+                    "warna" to k.colorHex,
+                    "aktif" to "Ya"
+                )
+            }
+        }
+        if (snapshot.auditLogs.isNotEmpty()) {
+            map["auditLogs"] = snapshot.auditLogs.map { entry ->
+                mapOf(
+                    "waktu" to entry.timestampStr,
+                    "aktor" to entry.actor,
+                    "aksi" to entry.action,
+                    "idData" to entry.targetId,
+                    "keterangan" to entry.description
+                )
+            }
+        }
+        return map
+    }
+
+    private fun transactionToMap(tx: FinancialTransaction): Map<String, Any> = mapOf(
+        "id" to tx.id,
+        "tanggal" to tx.dateFormatted,
+        "jenis" to tx.transactionType.labelId,
+        "kategori" to tx.categoryName,
+        "keterangan" to tx.description,
+        "nominal" to tx.amount,
+        "metodePembayaran" to tx.paymentMethod,
+        "catatan" to tx.notes.orEmpty(),
+        "diperbarui" to Formatters.formatDateTimeId(System.currentTimeMillis())
+    )
+
+    private fun toJsonObject(map: Map<String, Any>): JSONObject = JSONObject().apply {
+        map.forEach { (k, v) ->
+            when (v) {
+                is Map<*, *> -> {
+                    @Suppress("UNCHECKED_CAST")
+                    put(k, toJsonObject(v as Map<String, Any>))
+                }
+                is List<*> -> {
+                    val arr = JSONArray()
+                    v.forEach { item ->
+                        if (item is Map<*, *>) {
+                            @Suppress("UNCHECKED_CAST")
+                            arr.put(toJsonObject(item as Map<String, Any>))
+                        } else {
+                            arr.put(item)
+                        }
+                    }
+                    put(k, arr)
+                }
+                else -> put(k, v)
+            }
         }
     }
 
@@ -427,6 +676,14 @@ class GoogleSheetsClient {
         put("metodePembayaran", tx.paymentMethod)
         put("catatan", tx.notes.orEmpty())
         put("diperbarui", Formatters.formatDateTimeId(System.currentTimeMillis()))
+    }
+
+    private fun auditLogToJson(entry: SheetAuditLogEntry): JSONObject = JSONObject().apply {
+        put("waktu", entry.timestampStr)
+        put("aktor", entry.actor)
+        put("aksi", entry.action)
+        put("idData", entry.targetId)
+        put("keterangan", entry.description)
     }
 
     private fun executePost(url: String, payload: JSONObject): Result<Unit> {

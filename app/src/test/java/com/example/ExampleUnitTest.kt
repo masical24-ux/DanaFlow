@@ -1,13 +1,19 @@
 package com.example
 
 import com.example.data.model.FinancialTransaction
+import com.example.data.model.MonthlyClosure
 import com.example.data.model.RecurringFrequency
+import com.example.data.model.RecurringTransaction
+import com.example.data.model.SavingsEntry
 import com.example.data.model.SavingsGoal
+import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
 import com.example.data.model.Wallet
 import com.example.data.model.WalletTransfer
 import com.example.data.model.WalletType
 import com.example.data.sheets.GoogleSheetsClient
+import com.example.data.sheets.SheetAuditLogEntry
+import com.example.data.sheets.WorkspaceSyncSnapshot
 import com.example.export.ReportData
 import com.example.export.ReportExporter
 import com.example.export.ReportPeriod
@@ -482,5 +488,93 @@ class ExampleUnitTest {
         assertEquals(0L, three[0].currentBalance)
         assertEquals(350_000L, three[1].currentBalance)
         assertEquals(0L, three[2].currentBalance)
+    }
+
+    @Test
+    fun googleSheetsClient_buildWorkspacePayloadMap_includesAllTabsAndAuditLog() {
+        val wallet = Wallet(
+            id = "w1",
+            name = "Dompet Tunai",
+            walletType = WalletType.CASH.name,
+            initialBalance = 100_000L,
+            defaultWallet = true
+        )
+        val goal = SavingsGoal(
+            id = "g1",
+            title = "Dana Darurat",
+            targetAmount = 1_000_000L,
+            currentAmount = 500_000L,
+            deadlineFormatted = "31/12/2026"
+        )
+        val entry = SavingsEntry(
+            id = "se1",
+            goalId = "g1",
+            goalTitle = "Dana Darurat",
+            amount = 250_000L,
+            dateFormatted = "11/12/2026"
+        )
+        val recurring = RecurringTransaction(
+            id = "r1",
+            title = "Internet",
+            categoryName = "Tagihan",
+            amount = 350_000L,
+            nextDueFormatted = "20/12/2026"
+        )
+        val transfer = WalletTransfer(
+            id = "tr1",
+            fromWalletName = "Rekening Bank",
+            toWalletName = "Dompet Tunai",
+            amount = 200_000L,
+            dateFormatted = "11/12/2026"
+        )
+        val closure = MonthlyClosure(
+            monthKey = "2026-11",
+            periodLabel = "November 2026",
+            locked = true,
+            totalIncomeSnapshot = 5_000_000L,
+            totalExpenseSnapshot = 2_000_000L,
+            endingBalanceSnapshot = 3_000_000L,
+            closedByName = "Ahmad"
+        )
+        val category = TransactionCategory(
+            id = "c1",
+            name = "Penjualan",
+            type = TransactionType.INCOME.name
+        )
+        val payload = GoogleSheetsClient().buildWorkspacePayloadMap(
+            spreadsheetId = "sid_123",
+            sheetName = "Transaksi",
+            snapshot = WorkspaceSyncSnapshot(
+                transactions = emptyList(),
+                walletBalances = listOf(wallet to 300_000L),
+                savingsGoals = listOf(goal),
+                savingsEntries = listOf(entry),
+                recurringRules = listOf(recurring),
+                walletTransfers = listOf(transfer),
+                monthlyClosures = listOf(closure),
+                categories = listOf(category),
+                auditLogs = listOf(
+                    SheetAuditLogEntry(
+                        actor = "Ahmad",
+                        action = "BACKUP_SEMUA_DATA",
+                        targetId = "sid_123",
+                        description = "Test sync"
+                    )
+                )
+            )
+        )
+
+        assertEquals("syncWorkspace", payload["action"])
+        val wallets = payload["wallets"] as List<*>
+        assertEquals(1, wallets.size)
+        val firstWallet = wallets[0] as Map<*, *>
+        assertEquals(300_000L, firstWallet["saldoSaatIni"])
+        assertEquals(1, (payload["savingsGoals"] as List<*>).size)
+        assertEquals(1, (payload["savingsEntries"] as List<*>).size)
+        assertEquals(1, (payload["recurringRules"] as List<*>).size)
+        assertEquals(1, (payload["walletTransfers"] as List<*>).size)
+        assertEquals(1, (payload["monthlyClosures"] as List<*>).size)
+        assertEquals(1, (payload["categories"] as List<*>).size)
+        assertEquals(1, (payload["auditLogs"] as List<*>).size)
     }
 }

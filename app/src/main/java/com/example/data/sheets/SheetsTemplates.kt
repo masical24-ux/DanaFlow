@@ -18,237 +18,433 @@ object SheetsTemplates {
 
     val appsScriptCode: String = """
 /**
- * DanaFlow - Google Apps Script Connector & WhatsApp Bot Queue
- * Menghubungkan DanaFlow dengan Google Spreadsheet 2 arah + antrean perintah Bot WhatsApp (tab BotWA).
+ * DANAFLOW - Google Sheets Setup + Apps Script Web App API (Lengkap)
+ * Kompatibel penuh dengan aplikasi DanaFlow (Transaksi, Dompet, Tabungan, Tagihan, Transfer, TutupBuku, Kategori, BotWA, AuditLog & Ringkasan).
+ *
+ * CARA PAKAI:
+ * 1) Buat atau buka Google Spreadsheet Anda.
+ * 2) Ekstensi (Extensions) > Apps Script.
+ * 3) Ganti isi file setup.gs / Code.gs dengan seluruh skrip ini lalu Simpan.
+ * 4) Jalankan fungsi setupDanaFlow() sekali dari editor dan beri izin akses.
+ * 5) Terapkan (Deploy) > Deployment Baru > Web app; Execute as: Me; Who has access: Anyone.
+ * 6) Tempel URL /exec Web App dan URL Spreadsheet di menu Pengaturan DanaFlow.
  */
-const DEFAULT_SHEET = "Transaksi";
-const BOT_WA_SHEET = "BotWA";
-const HEADERS = ["ID", "Tanggal", "Jenis", "Kategori", "Keterangan", "Nominal", "Metode Pembayaran", "Catatan", "Diperbarui"];
-const BOT_HEADERS = ["ID", "Pengirim", "Perintah", "Diterima", "Status"];
 
-function getOrCreateSheet(ss, sheetName) {
-  const name = sheetName || DEFAULT_SHEET;
-  let sheet = ss.getSheetByName(name);
-  if (!sheet) {
-    sheet = ss.insertSheet(name);
-  }
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(HEADERS);
-    sheet.getRange(1, 1, 1, HEADERS.length).setFontWeight("bold").setBackground("#0B3B49").setFontColor("#FFFFFF");
-    sheet.setFrozenRows(1);
-  }
-  return sheet;
+const DF = Object.freeze({
+  DEFAULT_SHEET: 'Transaksi',
+  BOT_SHEET: 'BotWA',
+  WALLET_SHEET: 'Dompet',
+  SAVINGS_SHEET: 'TargetTabungan',
+  SAVINGS_ENTRY_SHEET: 'RiwayatTabungan',
+  RECURRING_SHEET: 'Tagihan',
+  TRANSFER_SHEET: 'TransferDompet',
+  CLOSURE_SHEET: 'TutupBuku',
+  CATEGORY_SHEET: 'Kategori',
+  AUDIT_SHEET: 'AuditLog',
+  HEADERS: ['ID', 'Tanggal', 'Jenis', 'Kategori', 'Keterangan', 'Nominal', 'Metode Pembayaran', 'Catatan', 'Diperbarui'],
+  BOT_HEADERS: ['ID', 'Pengirim', 'Perintah', 'Diterima', 'Status'],
+  WALLET_HEADERS: ['ID Dompet', 'Nama Dompet', 'Jenis', 'Saldo Awal', 'Saldo Saat Ini', 'Aktif', 'Catatan'],
+  SAVINGS_HEADERS: ['ID', 'Nama Target', 'Target Nominal', 'Terkumpul', 'Tenggat', 'Status', 'Catatan'],
+  SAVINGS_ENTRY_HEADERS: ['ID', 'Tanggal', 'Target Tabungan', 'Jenis', 'Nominal', 'Catatan'],
+  RECURRING_HEADERS: ['ID', 'Judul', 'Template', 'Jenis', 'Kategori', 'Nominal', 'Metode', 'Frekuensi', 'Jatuh Tempo', 'Auto Catat', 'Aktif', 'Catatan'],
+  TRANSFER_HEADERS: ['ID', 'Tanggal', 'Dari Dompet', 'Ke Dompet', 'Nominal', 'Catatan'],
+  CLOSURE_HEADERS: ['Periode', 'Label Periode', 'Status Kunci', 'Total Pemasukan', 'Total Pengeluaran', 'Saldo Akhir', 'Ditutup Oleh', 'Catatan'],
+  CATEGORY_HEADERS: ['ID Kategori', 'Nama Kategori', 'Jenis', 'Ikon', 'Warna', 'Aktif'],
+  AUDIT_HEADERS: ['Waktu', 'Aktor', 'Aksi', 'ID Data', 'Keterangan'],
+  COLORS: { navy: '#123047', teal: '#0F766E', emerald: '#047857', blue: '#0369A1', violet: '#6D28D9', gray: '#475569' }
+});
+
+/** Jalankan sekali untuk membuat struktur lengkap & format semua tab DanaFlow. */
+function setupDanaFlow() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('Buka Apps Script dari spreadsheet DanaFlow terlebih dahulu.');
+
+  const tx = ensureSheet_(ss, DF.DEFAULT_SHEET, DF.HEADERS, DF.COLORS.navy);
+  const bot = ensureSheet_(ss, DF.BOT_SHEET, DF.BOT_HEADERS, DF.COLORS.teal);
+  const wallet = ensureSheet_(ss, DF.WALLET_SHEET, DF.WALLET_HEADERS, DF.COLORS.blue);
+  const savings = ensureSheet_(ss, DF.SAVINGS_SHEET, DF.SAVINGS_HEADERS, DF.COLORS.emerald);
+  const savingsEntry = ensureSheet_(ss, DF.SAVINGS_ENTRY_SHEET, DF.SAVINGS_ENTRY_HEADERS, DF.COLORS.emerald);
+  const recurring = ensureSheet_(ss, DF.RECURRING_SHEET, DF.RECURRING_HEADERS, DF.COLORS.violet);
+  const transfer = ensureSheet_(ss, DF.TRANSFER_SHEET, DF.TRANSFER_HEADERS, DF.COLORS.blue);
+  const closure = ensureSheet_(ss, DF.CLOSURE_SHEET, DF.CLOSURE_HEADERS, DF.COLORS.navy);
+  const category = ensureSheet_(ss, DF.CATEGORY_SHEET, DF.CATEGORY_HEADERS, DF.COLORS.teal);
+  const audit = ensureSheet_(ss, DF.AUDIT_SHEET, DF.AUDIT_HEADERS, DF.COLORS.gray);
+
+  formatTransactionSheet_(tx);
+  formatBotSheet_(bot);
+  formatCurrencyCol_(wallet, [4, 5], [160, 180, 130, 140, 150, 80, 220]);
+  formatCurrencyCol_(savings, [3, 4], [160, 220, 150, 150, 120, 140, 220]);
+  formatCurrencyCol_(savingsEntry, [5], [160, 115, 200, 115, 140, 240]);
+  formatCurrencyCol_(recurring, [6], [160, 210, 150, 110, 140, 140, 120, 110, 120, 100, 80, 220]);
+  formatCurrencyCol_(transfer, [5], [160, 115, 160, 160, 140, 240]);
+  formatCurrencyCol_(closure, [4, 5, 6], [110, 170, 130, 150, 150, 150, 170, 240]);
+  formatSimpleSheet_(category, [160, 180, 120, 130, 110, 80]);
+  formatSimpleSheet_(audit, [170, 180, 180, 170, 320]);
+  createSummaryAndBudgetSheets_(ss);
+
+  ss.setSpreadsheetTimeZone('Asia/Jakarta');
+  ss.toast('Semua tab DanaFlow berhasil disiapkan!', 'DanaFlow', 5);
+  return { status: 'ok', spreadsheetId: ss.getId(), spreadsheetUrl: ss.getUrl(), sheets: ss.getSheets().map(s => s.getName()) };
 }
 
-function getOrCreateBotSheet(ss) {
-  let sheet = ss.getSheetByName(BOT_WA_SHEET);
-  if (!sheet) {
-    sheet = ss.insertSheet(BOT_WA_SHEET);
-  }
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(BOT_HEADERS);
-    sheet.getRange(1, 1, 1, BOT_HEADERS.length).setFontWeight("bold").setBackground("#047857").setFontColor("#FFFFFF");
-    sheet.setFrozenRows(1);
-  }
-  return sheet;
+/** Menu praktis saat spreadsheet dibuka. */
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('DanaFlow')
+    .addItem('Setup / Perbaiki Semua Tab', 'setupDanaFlow')
+    .addItem('Format Ulang Sheet', 'formatDanaFlow')
+    .addSeparator()
+    .addItem('Info Koneksi Web App', 'showConnectionInfo')
+    .addToUi();
 }
 
-function openSpreadsheet(spreadsheetId) {
-  if (spreadsheetId && spreadsheetId.trim() !== "") {
-    return SpreadsheetApp.openById(spreadsheetId.trim());
-  }
-  return SpreadsheetApp.getActiveSpreadsheet();
+function formatDanaFlow() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  formatTransactionSheet_(ensureSheet_(ss, DF.DEFAULT_SHEET, DF.HEADERS, DF.COLORS.navy));
+  formatBotSheet_(ensureSheet_(ss, DF.BOT_SHEET, DF.BOT_HEADERS, DF.COLORS.teal));
+  formatCurrencyCol_(ensureSheet_(ss, DF.WALLET_SHEET, DF.WALLET_HEADERS, DF.COLORS.blue), [4, 5], [160, 180, 130, 140, 150, 80, 220]);
+  formatCurrencyCol_(ensureSheet_(ss, DF.SAVINGS_SHEET, DF.SAVINGS_HEADERS, DF.COLORS.emerald), [3, 4], [160, 220, 150, 150, 120, 140, 220]);
+  ss.toast('Format DanaFlow diperbarui.', 'DanaFlow', 4);
 }
 
+function showConnectionInfo() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  SpreadsheetApp.getUi().alert(
+    'DanaFlow siap terhubung penuh.\n\nSpreadsheet ID:\n' + ss.getId() +
+    '\n\nURL:\n' + ss.getUrl() +
+    '\n\nSetelah Deploy Web App (Anyone), tempel URL /exec di Pengaturan DanaFlow.'
+  );
+}
+
+function ensureSheet_(ss, name, headers, color) {
+  let sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  if (sh.getLastRow() === 0) {
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]);
+  } else {
+    const current = sh.getRange(1, 1, 1, headers.length).getDisplayValues()[0];
+    const mismatch = headers.some((h, i) => String(current[i] || '').trim() !== h);
+    if (mismatch) {
+      throw new Error('Header sheet "' + name + '" tidak sesuai. Pastikan baris 1: ' + headers.join(' | '));
+    }
+  }
+  sh.setFrozenRows(1);
+  sh.getRange(1, 1, 1, headers.length)
+    .setFontWeight('bold').setFontColor('#FFFFFF').setBackground(color)
+    .setHorizontalAlignment('center').setVerticalAlignment('middle');
+  sh.setRowHeight(1, 34);
+  return sh;
+}
+
+function formatTransactionSheet_(sh) {
+  const widths = [190, 115, 115, 150, 260, 140, 160, 240, 170];
+  widths.forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  sh.getRange('F:F').setNumberFormat('"Rp" #,##0;[Red]("Rp" #,##0)');
+  sh.getRange('B:B').setNumberFormat('@');
+  sh.getRange('I:I').setNumberFormat('@');
+  sh.getRange(1, 1, Math.max(sh.getMaxRows(), 2), DF.HEADERS.length).setVerticalAlignment('middle');
+  if (!sh.getFilter()) sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), DF.HEADERS.length).createFilter();
+}
+
+function formatBotSheet_(sh) {
+  [190, 170, 360, 180, 120].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  sh.getRange('C:C').setWrap(true);
+  sh.getRange('D:D').setNumberFormat('@');
+  if (!sh.getFilter()) sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), DF.BOT_HEADERS.length).createFilter();
+}
+
+function formatCurrencyCol_(sh, currencyCols, widths) {
+  widths.forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  currencyCols.forEach(c => sh.getRange(2, c, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('"Rp" #,##0;[Red]("Rp" #,##0)'));
+  sh.getRange(1, 1, Math.max(sh.getMaxRows(), 2), widths.length).setVerticalAlignment('middle');
+  if (!sh.getFilter()) sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), widths.length).createFilter();
+}
+
+function formatSimpleSheet_(sh, widths) {
+  widths.forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  sh.getRange(1, 1, Math.max(sh.getMaxRows(), 2), widths.length).setVerticalAlignment('middle');
+  if (!sh.getFilter()) sh.getRange(1, 1, Math.max(sh.getLastRow(), 1), widths.length).createFilter();
+}
+
+function createSummaryAndBudgetSheets_(ss) {
+  const templates = {
+    'Ringkasan': [
+      ['Indikator', 'Nilai'],
+      ['Total Pemasukan', '=SUMIF(Transaksi!C:C,"Pemasukan",Transaksi!F:F)+SUMIF(Transaksi!C:C,"INCOME",Transaksi!F:F)'],
+      ['Total Pengeluaran', '=SUMIF(Transaksi!C:C,"Pengeluaran",Transaksi!F:F)+SUMIF(Transaksi!C:C,"EXPENSE",Transaksi!F:F)'],
+      ['Arus Kas Bersih', '=B2-B3'],
+      ['Total Saldo Dompet', '=SUM(Dompet!E:E)'],
+      ['Total Target Tabungan Terkumpul', '=SUM(TargetTabungan!D:D)'],
+      ['Jumlah Transaksi Tercatat', '=MAX(0,COUNTA(Transaksi!A:A)-1)']
+    ],
+    'Anggaran': [['ID', 'Bulan', 'Kategori', 'Batas Anggaran', 'Realisasi', 'Sisa', 'Catatan']]
+  };
+  Object.keys(templates).forEach(name => {
+    let sh = ss.getSheetByName(name);
+    if (!sh) sh = ss.insertSheet(name);
+    if (sh.getLastRow() === 0) sh.getRange(1, 1, templates[name].length, templates[name][0].length).setValues(templates[name]);
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, sh.getLastColumn()).setFontWeight('bold').setFontColor('#FFFFFF').setBackground(DF.COLORS.gray);
+    if (name === 'Ringkasan') {
+      sh.setColumnWidth(1, 240);
+      sh.setColumnWidth(2, 190);
+      sh.getRange('B2:B6').setNumberFormat('"Rp" #,##0;[Red]("Rp" #,##0)');
+    } else {
+      sh.autoResizeColumns(1, sh.getLastColumn());
+    }
+  });
+}
+
+function openSpreadsheet_(id) {
+  const clean = String(id || '').trim();
+  return clean ? SpreadsheetApp.openById(clean) : SpreadsheetApp.getActiveSpreadsheet();
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function getTransactionSheet_(ss, name) {
+  return ensureSheet_(ss, String(name || DF.DEFAULT_SHEET).trim() || DF.DEFAULT_SHEET, DF.HEADERS, DF.COLORS.navy);
+}
+
+/** GET: read transaksi atau ambil antrean BotWA. */
 function doGet(e) {
   try {
-    const spreadsheetId = (e && e.parameter && e.parameter.spreadsheetId) || "";
-    const action = (e && e.parameter && e.parameter.action) || "read";
-    const ss = openSpreadsheet(spreadsheetId);
-
-    if (action === "bot_list") {
-      const botSheet = getOrCreateBotSheet(ss);
-      const values = botSheet.getDataRange().getValues();
+    const p = (e && e.parameter) || {};
+    const ss = openSpreadsheet_(p.spreadsheetId);
+    if (String(p.action || 'read').toLowerCase() === 'bot_list') {
+      const sh = ensureSheet_(ss, DF.BOT_SHEET, DF.BOT_HEADERS, DF.COLORS.teal);
+      const values = sh.getDataRange().getValues();
       const pending = [];
       for (let i = 1; i < values.length; i++) {
         const r = values[i];
-        const status = String(r[4] || "PENDING").toUpperCase();
-        const cmd = String(r[2] || "").trim();
-        if (cmd && status === "PENDING") {
-          pending.push({
-            id: String(r[0] || ("bot_" + i)),
-            sender: String(r[1] || ""),
-            command: cmd,
-            receivedAt: String(r[3] || "")
-          });
+        const status = String(r[4] || 'PENDING').toUpperCase();
+        const command = String(r[2] || '').trim();
+        if (command && status === 'PENDING') {
+          pending.push({ id: String(r[0] || ('bot_' + i)), sender: String(r[1] || ''), command: command, receivedAt: String(r[3] || '') });
         }
       }
-      return ContentService.createTextOutput(JSON.stringify({
-        status: "ok",
-        count: pending.length,
-        data: pending
-      })).setMimeType(ContentService.MimeType.JSON);
+      return json_({ status: 'ok', count: pending.length, data: pending });
     }
-
-    const sheetName = (e && e.parameter && e.parameter.sheetName) || DEFAULT_SHEET;
-    const sheet = getOrCreateSheet(ss, sheetName);
-    const values = sheet.getDataRange().getValues();
-    const rows = [];
+    const sh = getTransactionSheet_(ss, p.sheetName);
+    const values = sh.getDataRange().getValues();
+    const data = [];
     for (let i = 1; i < values.length; i++) {
       const r = values[i];
       if (!r[0] && !r[4]) continue;
-      rows.push({
-        id: String(r[0] || ""),
-        tanggal: String(r[1] || ""),
-        jenis: String(r[2] || ""),
-        kategori: String(r[3] || ""),
-        keterangan: String(r[4] || ""),
+      data.push({
+        id: String(r[0] || ''),
+        tanggal: display_(r[1]),
+        jenis: String(r[2] || ''),
+        kategori: String(r[3] || ''),
+        keterangan: String(r[4] || ''),
         nominal: Number(r[5] || 0),
-        metodePembayaran: String(r[6] || "Cash"),
-        catatan: String(r[7] || ""),
-        diperbarui: String(r[8] || "")
+        metodePembayaran: String(r[6] || 'Cash'),
+        catatan: String(r[7] || ''),
+        diperbarui: display_(r[8])
       });
     }
-    return ContentService.createTextOutput(JSON.stringify({
-      status: "ok",
-      spreadsheetTitle: ss.getName(),
-      sheetName: sheet.getName(),
-      count: rows.length,
-      data: rows
-    })).setMimeType(ContentService.MimeType.JSON);
+    return json_({ status: 'ok', spreadsheetTitle: ss.getName(), sheetName: sh.getName(), count: data.length, data: data });
   } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({
-      status: "error",
-      message: err.toString()
-    })).setMimeType(ContentService.MimeType.JSON);
+    return json_({ status: 'error', message: String(err && err.message || err) });
   }
 }
 
+/** POST: ping, upsert, delete, syncAll, syncWorkspace, appendAuditLog, bot_enqueue, bot_mark_done. */
 function doPost(e) {
+  const lock = LockService.getScriptLock();
   try {
+    if (!e || !e.postData || !e.postData.contents) return json_({ status: 'error', message: 'Body request kosong.' });
     const body = JSON.parse(e.postData.contents);
-    const action = body.action || "upsert";
-    const ss = openSpreadsheet(body.spreadsheetId || "");
+    const action = String(body.action || 'upsert');
+    const ss = openSpreadsheet_(body.spreadsheetId);
 
-    if (action === "bot_enqueue") {
-      const botSheet = getOrCreateBotSheet(ss);
-      const id = body.id || ("wa_" + new Date().getTime());
-      const sender = body.sender || body.from || "WhatsApp";
-      const command = (body.command || body.message || body.text || "").toString().trim();
-      if (!command) {
-        return ContentService.createTextOutput(JSON.stringify({
-          status: "error",
-          message: "Perintah WhatsApp kosong"
-        })).setMimeType(ContentService.MimeType.JSON);
-      }
-      botSheet.appendRow([id, sender, command, new Date().toISOString(), "PENDING"]);
-      return ContentService.createTextOutput(JSON.stringify({
-        status: "ok",
-        id: id,
-        message: "Perintah Bot WA masuk ke antrean DanaFlow"
-      })).setMimeType(ContentService.MimeType.JSON);
+    if (action === 'bot_enqueue') {
+      const sh = ensureSheet_(ss, DF.BOT_SHEET, DF.BOT_HEADERS, DF.COLORS.teal);
+      const command = String(body.command || body.message || body.text || '').trim();
+      if (!command) return json_({ status: 'error', message: 'Perintah WhatsApp kosong.' });
+      const id = String(body.id || Utilities.getUuid());
+      lock.waitLock(15000);
+      try { sh.appendRow([id, String(body.sender || body.from || 'WhatsApp'), command, new Date().toISOString(), 'PENDING']); }
+      finally { lock.releaseLock(); }
+      return json_({ status: 'ok', id: id, message: 'Perintah masuk antrean DanaFlow.' });
     }
 
-    if (action === "bot_mark_done" && body.commandId) {
-      const botSheet = getOrCreateBotSheet(ss);
-      const values = botSheet.getDataRange().getValues();
+    if (action === 'bot_mark_done') {
+      if (!body.commandId) return json_({ status: 'error', message: 'commandId wajib diisi.' });
+      const sh = ensureSheet_(ss, DF.BOT_SHEET, DF.BOT_HEADERS, DF.COLORS.teal);
+      const values = sh.getDataRange().getValues();
       for (let i = 1; i < values.length; i++) {
         if (String(values[i][0]) === String(body.commandId)) {
-          botSheet.getRange(i + 1, 5).setValue("DONE");
-          break;
+          sh.getRange(i + 1, 5).setValue('DONE');
+          return json_({ status: 'ok', message: 'Perintah ditandai selesai.' });
         }
       }
-      return ContentService.createTextOutput(JSON.stringify({
-        status: "ok",
-        message: "Perintah Bot WA ditandai selesai"
-      })).setMimeType(ContentService.MimeType.JSON);
+      return json_({ status: 'error', message: 'Perintah tidak ditemukan.' });
     }
 
-    const sheet = getOrCreateSheet(ss, body.sheetName || DEFAULT_SHEET);
+    const sh = getTransactionSheet_(ss, body.sheetName);
+    if (action === 'ping') return json_({ status: 'ok', spreadsheetTitle: ss.getName(), rowCount: Math.max(0, sh.getLastRow() - 1) });
 
-    if (action === "ping") {
-      return ContentService.createTextOutput(JSON.stringify({
-        status: "ok",
-        spreadsheetTitle: ss.getName(),
-        rowCount: Math.max(0, sheet.getLastRow() - 1)
-      })).setMimeType(ContentService.MimeType.JSON);
-    }
-
-    if (action === "upsert" && body.transaction) {
-      upsertRow(sheet, body.transaction);
-    } else if (action === "delete" && body.transactionId) {
-      deleteRowById(sheet, body.transactionId);
-    } else if (action === "syncAll" && Array.isArray(body.transactions)) {
-      if (sheet.getLastRow() > 1) {
-        sheet.getRange(2, 1, sheet.getLastRow() - 1, HEADERS.length).clearContent();
+    lock.waitLock(25000);
+    try {
+      if (action === 'upsert') {
+        if (!body.transaction || !body.transaction.id) throw new Error('transaction.id wajib diisi.');
+        upsertTransaction_(sh, body.transaction);
+        if (body.auditLog) appendAuditLogs_(ss, [body.auditLog]);
+      } else if (action === 'delete') {
+        if (!body.transactionId) throw new Error('transactionId wajib diisi.');
+        deleteTransaction_(sh, body.transactionId);
+        if (body.auditLog) appendAuditLogs_(ss, [body.auditLog]);
+      } else if (action === 'syncAll') {
+        if (!Array.isArray(body.transactions)) throw new Error('transactions harus berupa array.');
+        replaceRows_(sh, DF.HEADERS.length, body.transactions.map(toRow_));
+        if (body.auditLog) appendAuditLogs_(ss, [body.auditLog]);
+      } else if (action === 'syncWorkspace') {
+        if (Array.isArray(body.transactions)) {
+          replaceRows_(sh, DF.HEADERS.length, body.transactions.map(toRow_));
+        }
+        if (Array.isArray(body.wallets)) {
+          const wSh = ensureSheet_(ss, DF.WALLET_SHEET, DF.WALLET_HEADERS, DF.COLORS.blue);
+          replaceRows_(wSh, DF.WALLET_HEADERS.length, body.wallets.map(toWalletRow_));
+        }
+        if (Array.isArray(body.savingsGoals)) {
+          const sSh = ensureSheet_(ss, DF.SAVINGS_SHEET, DF.SAVINGS_HEADERS, DF.COLORS.emerald);
+          replaceRows_(sSh, DF.SAVINGS_HEADERS.length, body.savingsGoals.map(toSavingsGoalRow_));
+        }
+        if (Array.isArray(body.savingsEntries)) {
+          const seSh = ensureSheet_(ss, DF.SAVINGS_ENTRY_SHEET, DF.SAVINGS_ENTRY_HEADERS, DF.COLORS.emerald);
+          replaceRows_(seSh, DF.SAVINGS_ENTRY_HEADERS.length, body.savingsEntries.map(toSavingsEntryRow_));
+        }
+        if (Array.isArray(body.recurringRules)) {
+          const rSh = ensureSheet_(ss, DF.RECURRING_SHEET, DF.RECURRING_HEADERS, DF.COLORS.violet);
+          replaceRows_(rSh, DF.RECURRING_HEADERS.length, body.recurringRules.map(toRecurringRow_));
+        }
+        if (Array.isArray(body.walletTransfers)) {
+          const tSh = ensureSheet_(ss, DF.TRANSFER_SHEET, DF.TRANSFER_HEADERS, DF.COLORS.blue);
+          replaceRows_(tSh, DF.TRANSFER_HEADERS.length, body.walletTransfers.map(toTransferRow_));
+        }
+        if (Array.isArray(body.monthlyClosures)) {
+          const cSh = ensureSheet_(ss, DF.CLOSURE_SHEET, DF.CLOSURE_HEADERS, DF.COLORS.navy);
+          replaceRows_(cSh, DF.CLOSURE_HEADERS.length, body.monthlyClosures.map(toClosureRow_));
+        }
+        if (Array.isArray(body.categories)) {
+          const kSh = ensureSheet_(ss, DF.CATEGORY_SHEET, DF.CATEGORY_HEADERS, DF.COLORS.teal);
+          replaceRows_(kSh, DF.CATEGORY_HEADERS.length, body.categories.map(toCategoryRow_));
+        }
+        if (body.auditLog) appendAuditLogs_(ss, [body.auditLog]);
+        if (Array.isArray(body.auditLogs) && body.auditLogs.length) appendAuditLogs_(ss, body.auditLogs);
+        createSummaryAndBudgetSheets_(ss);
+      } else if (action === 'appendAuditLog') {
+        const logs = Array.isArray(body.auditLogs) ? body.auditLogs : (body.auditLog ? [body.auditLog] : []);
+        appendAuditLogs_(ss, logs);
+      } else {
+        throw new Error('Action tidak dikenal: ' + action);
       }
-      const rows = body.transactions.map(t => toRowArray(t));
-      if (rows.length > 0) {
-        sheet.getRange(2, 1, rows.length, HEADERS.length).setValues(rows);
-      }
-    }
+    } finally { lock.releaseLock(); }
 
-    return ContentService.createTextOutput(JSON.stringify({
-      status: "ok",
-      message: "Sinkronisasi berhasil"
-    })).setMimeType(ContentService.MimeType.JSON);
+    return json_({ status: 'ok', message: 'Semua data berhasil disinkronkan ke Google Spreadsheet.' });
   } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({
-      status: "error",
-      message: err.toString()
-    })).setMimeType(ContentService.MimeType.JSON);
+    try { if (lock.hasLock()) lock.releaseLock(); } catch (_) {}
+    return json_({ status: 'error', message: String(err && err.message || err) });
   }
 }
 
-function toRowArray(t) {
-  return [
-    t.id || "",
-    t.tanggal || "",
-    t.jenis || "",
-    t.kategori || "",
-    t.keterangan || "",
-    Number(t.nominal || 0),
-    t.metodePembayaran || "Cash",
-    t.catatan || "",
-    t.diperbarui || new Date().toISOString()
-  ];
+function replaceRows_(sh, colCount, rows) {
+  const oldRows = Math.max(0, sh.getLastRow() - 1);
+  if (oldRows) sh.getRange(2, 1, oldRows, colCount).clearContent();
+  if (rows && rows.length) sh.getRange(2, 1, rows.length, colCount).setValues(rows);
 }
 
-function upsertRow(sheet, t) {
-  const data = sheet.getDataRange().getValues();
-  for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0]) === String(t.id)) {
-      sheet.getRange(i + 1, 1, 1, HEADERS.length).setValues([toRowArray(t)]);
-      return;
+function appendAuditLogs_(ss, logs) {
+  if (!logs || !logs.length) return;
+  const aSh = ensureSheet_(ss, DF.AUDIT_SHEET, DF.AUDIT_HEADERS, DF.COLORS.gray);
+  const rows = logs.map(l => [
+    String(l.waktu || display_(new Date())),
+    String(l.aktor || 'Pengguna DanaFlow'),
+    String(l.aksi || ''),
+    String(l.idData || ''),
+    String(l.keterangan || '')
+  ]);
+  aSh.getRange(aSh.getLastRow() + 1, 1, rows.length, DF.AUDIT_HEADERS.length).setValues(rows);
+}
+
+function toRow_(t) {
+  const amount = Number(t.nominal || 0);
+  if (!isFinite(amount) || amount < 0) throw new Error('Nominal transaksi tidak valid.');
+  return [String(t.id || ''), String(t.tanggal || ''), String(t.jenis || ''), String(t.kategori || ''), String(t.keterangan || ''), amount, String(t.metodePembayaran || 'Cash'), String(t.catatan || ''), String(t.diperbarui || new Date().toISOString())];
+}
+
+function toWalletRow_(w) {
+  return [String(w.id || ''), String(w.nama || ''), String(w.jenis || ''), Number(w.saldoAwal || 0), Number(w.saldoSaatIni || 0), String(w.aktif || 'Ya'), String(w.catatan || '')];
+}
+
+function toSavingsGoalRow_(g) {
+  return [String(g.id || ''), String(g.namaTarget || ''), Number(g.targetNominal || 0), Number(g.terkumpul || 0), String(g.tenggat || ''), String(g.status || ''), String(g.catatan || '')];
+}
+
+function toSavingsEntryRow_(e) {
+  return [String(e.id || ''), String(e.tanggal || ''), String(e.targetTabungan || ''), String(e.jenis || ''), Number(e.nominal || 0), String(e.catatan || '')];
+}
+
+function toRecurringRow_(r) {
+  return [String(r.id || ''), String(r.judul || ''), String(r.template || ''), String(r.jenis || ''), String(r.kategori || ''), Number(r.nominal || 0), String(r.metode || ''), String(r.frekuensi || ''), String(r.jatuhTempo || ''), String(r.autoCatat || 'Ya'), String(r.aktif || 'Ya'), String(r.catatan || '')];
+}
+
+function toTransferRow_(t) {
+  return [String(t.id || ''), String(t.tanggal || ''), String(t.dariDompet || ''), String(t.keDompet || ''), Number(t.nominal || 0), String(t.catatan || '')];
+}
+
+function toClosureRow_(c) {
+  return [String(c.periode || ''), String(c.labelPeriode || ''), String(c.statusKunci || ''), Number(c.totalPemasukan || 0), Number(c.totalPengeluaran || 0), Number(c.saldoAkhir || 0), String(c.ditutupOleh || ''), String(c.catatan || '')];
+}
+
+function toCategoryRow_(c) {
+  return [String(c.id || ''), String(c.nama || ''), String(c.jenis || ''), String(c.ikon || ''), String(c.warna || ''), String(c.aktif || 'Ya')];
+}
+
+function upsertTransaction_(sh, t) {
+  const row = toRow_(t);
+  if (!row[0]) throw new Error('ID transaksi kosong.');
+  const last = sh.getLastRow();
+  if (last > 1) {
+    const ids = sh.getRange(2, 1, last - 1, 1).getDisplayValues();
+    for (let i = 0; i < ids.length; i++) {
+      if (ids[i][0] === row[0]) {
+        sh.getRange(i + 2, 1, 1, DF.HEADERS.length).setValues([row]);
+        return;
+      }
     }
   }
-  sheet.appendRow(toRowArray(t));
+  sh.appendRow(row);
 }
 
-function deleteRowById(sheet, id) {
-  const data = sheet.getDataRange().getValues();
-  for (let i = data.length - 1; i >= 1; i--) {
-    if (String(data[i][0]) === String(id)) {
-      sheet.deleteRow(i + 1);
-      return;
-    }
+function deleteTransaction_(sh, id) {
+  const last = sh.getLastRow();
+  if (last < 2) return;
+  const ids = sh.getRange(2, 1, last - 1, 1).getDisplayValues();
+  for (let i = ids.length - 1; i >= 0; i--) {
+    if (ids[i][0] === String(id)) sh.deleteRow(i + 2);
   }
+}
+
+function display_(value) {
+  if (value instanceof Date) return Utilities.formatDate(value, Session.getScriptTimeZone() || 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');
+  return String(value == null ? '' : value);
 }
 """.trimIndent()
 
     val connectionGuideSteps: List<Pair<String, String>> = listOf(
         "1. Buat Google Spreadsheet Baru" to
-            "Buka Google Sheets (sheets.google.com) dengan akun Google Anda, buat spreadsheet baru misalnya bernama 'Keuangan DanaFlow', lalu buat tab sheet bernama 'Transaksi'.",
-        "2. Tempel Header Kolom (Opsional)" to
-            "Baris 1 akan dibuat otomatis oleh Apps Script, atau Anda dapat menyalin header kolom: ID, Tanggal, Jenis, Kategori, Keterangan, Nominal, Metode Pembayaran, Catatan, Diperbarui.",
-        "3. Pasang Google Apps Script" to
-            "Di Google Spreadsheet, klik menu Ekstensi (Extensions) > Apps Script. Hapus kode bawaan, lalu tempel seluruh Kode Apps Script dari aplikasi ini dan klik Simpan.",
-        "4. Deploy sebagai Web App" to
-            "Klik Terapkan (Deploy) > Deployment Baru > pilih jenis Aplikasi Web (Web App). Atur 'Jalankan sebagai (Execute as)': Saya (Me), dan 'Yang memiliki akses (Who has access)': Siapa saja (Anyone). Klik Terapkan lalu salin URL Web App (/exec).",
-        "5. Hubungkan di Menu Pengaturan" to
-            "Tempel URL Google Spreadsheet (atau Spreadsheet ID) dan URL Web App Apps Script ke menu Pengaturan > Koneksi Google Spreadsheet, lalu tekan 'Uji Koneksi' dan 'Simpan Pengaturan'.",
-        "6. Webhook Bot WhatsApp & Foto Nota" to
-            "Dari WhatsApp, kirim/Bagikan pesan perintah (/catat, /saldo, /untung, /tagihan) atau foto nota langsung ke DanaFlow (AI otomatis scan & konfirmasi lalu masuk Spreadsheet). Jika memakai bot WA webhook eksternal, arahkan POST ke URL Apps Script dengan {\"action\":\"bot_enqueue\",\"sender\":\"628...\",\"command\":\"/catat ...\"} lalu tarik antrean di menu AI > Bot WA."
+            "Buka Google Sheets (sheets.google.com) dengan akun Google Anda, buat spreadsheet baru misalnya bernama 'Keuangan DanaFlow'.",
+        "2. Pasang Kode setup.gs / Apps Script & Jalankan setupDanaFlow()" to
+            "Klik menu Ekstensi (Extensions) > Apps Script. Tempel seluruh Kode Apps Script DanaFlow ke file setup.gs / Code.gs, Simpan, lalu jalankan fungsi setupDanaFlow() sekali untuk otomatis membuat semua tab (Transaksi, BotWA, Dompet, TargetTabungan, RiwayatTabungan, Tagihan, TransferDompet, TutupBuku, Kategori, Ringkasan, AuditLog).",
+        "3. Deploy sebagai Web App" to
+            "Klik Terapkan (Deploy) > Deployment Baru > pilih Aplikasi Web (Web App). Atur 'Jalankan sebagai (Execute as)': Saya (Me), dan 'Yang memiliki akses (Who has access)': Siapa saja (Anyone). Klik Terapkan lalu salin URL Web App (/exec).",
+        "4. Hubungkan di Menu Pengaturan" to
+            "Tempel URL Google Spreadsheet (atau Spreadsheet ID) dan URL Web App Apps Script ke menu Pengaturan > Koneksi Google Spreadsheet, tekan 'Uji Koneksi', 'Simpan', lalu tekan 'Backup' untuk mencatat seluruh data aplikasi ke Spreadsheet.",
+        "5. Sinkronisasi Otomatis Semua Data" to
+            "Saat Sinkronisasi Otomatis aktif, setiap Transaksi, Mutasi Dompet, Transfer, Tabungan, Tagihan, Kategori, Tutup Buku, dan AuditLog tercatat otomatis ke tab masing-masing di Spreadsheet."
     )
 
     val deploymentAndInstallGuide: List<Pair<String, String>> = listOf(
