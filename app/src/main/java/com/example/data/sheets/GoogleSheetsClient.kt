@@ -25,6 +25,13 @@ data class SheetTransactionRow(
     val notes: String
 )
 
+data class BotWaCommandRow(
+    val id: String,
+    val sender: String,
+    val command: String,
+    val receivedAt: String
+)
+
 class GoogleSheetsClient {
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -261,6 +268,85 @@ class GoogleSheetsClient {
             }
 
             Result.failure(IllegalArgumentException("Harap isi URL Apps Script atau Spreadsheet ID terlebih dahulu."))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchPendingBotCommands(
+        appsScriptUrl: String?,
+        spreadsheetId: String?
+    ): Result<List<BotWaCommandRow>> = withContext(Dispatchers.IO) {
+        try {
+            val scriptUrl = appsScriptUrl?.trim().orEmpty()
+            if (!validateHttpsUrl(scriptUrl)) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("URL Web App Apps Script belum dikonfigurasi di Pengaturan.")
+                )
+            }
+            val baseHttpUrl = scriptUrl.toHttpUrlOrNull()
+                ?: return@withContext Result.failure(IllegalArgumentException("URL Apps Script tidak valid."))
+            val fullUrl = baseHttpUrl.newBuilder()
+                .addQueryParameter("action", "bot_list")
+                .addQueryParameter("spreadsheetId", spreadsheetId?.trim().orEmpty())
+                .build()
+            val req = Request.Builder().url(fullUrl).get().build()
+            client.newCall(req).execute().use { resp ->
+                val bodyStr = resp.body?.string().orEmpty()
+                val trimmedBody = bodyStr.trimStart()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(Exception("HTTP ${resp.code}: Gagal mengambil antrean Bot WA."))
+                }
+                if (trimmedBody.startsWith("<")) {
+                    return@withContext Result.failure(
+                        Exception("Apps Script mengembalikan HTML. Pastikan kode Apps Script terbaru sudah di-deploy ulang.")
+                    )
+                }
+                if (!trimmedBody.startsWith("{")) {
+                    return@withContext Result.failure(Exception("Respon Bot WA dari Apps Script tidak valid."))
+                }
+                val json = JSONObject(trimmedBody)
+                if (json.optString("status") != "ok") {
+                    return@withContext Result.failure(Exception(json.optString("message", "Gagal membaca antrean Bot WA.")))
+                }
+                val arr = json.optJSONArray("data") ?: JSONArray()
+                val commands = mutableListOf<BotWaCommandRow>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val cmd = obj.optString("command", "").trim()
+                    if (cmd.isEmpty()) continue
+                    commands.add(
+                        BotWaCommandRow(
+                            id = obj.optString("id", "bot_$i"),
+                            sender = obj.optString("sender", "WhatsApp"),
+                            command = cmd,
+                            receivedAt = obj.optString("receivedAt", "")
+                        )
+                    )
+                }
+                Result.success(commands)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markBotCommandDone(
+        appsScriptUrl: String,
+        spreadsheetId: String?,
+        commandId: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val trimmedUrl = appsScriptUrl.trim()
+            if (!validateHttpsUrl(trimmedUrl)) {
+                return@withContext Result.failure(IllegalStateException("URL Apps Script belum dikonfigurasi"))
+            }
+            val payload = JSONObject().apply {
+                put("action", "bot_mark_done")
+                put("spreadsheetId", spreadsheetId?.trim().orEmpty())
+                put("commandId", commandId)
+            }
+            executePost(trimmedUrl, payload)
         } catch (e: Exception) {
             Result.failure(e)
         }

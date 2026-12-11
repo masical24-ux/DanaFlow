@@ -29,9 +29,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,10 +74,12 @@ import com.example.data.model.PaymentMethods
 import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
 import com.example.ui.IncomeFundStatus
+import com.example.ui.WalletStatus
 import com.example.ui.components.CategoryVisuals
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.PureWhite
+import com.example.util.DuplicateMatchResult
 import com.example.util.Formatters
 
 private val AMOUNT_PRESETS = listOf(
@@ -91,6 +97,17 @@ fun AddEditTransactionScreen(
     editingTransaction: FinancialTransaction?,
     categories: List<TransactionCategory>,
     incomeFundStatuses: List<IncomeFundStatus> = emptyList(),
+    walletStatuses: List<WalletStatus> = emptyList(),
+    initialDateOverrideMillis: Long? = null,
+    isDateLocked: (Long) -> Boolean = { false },
+    onCheckDuplicates: (
+        dateEpochMillis: Long,
+        type: TransactionType,
+        amount: Long,
+        categoryId: String,
+        description: String,
+        ignoreTransactionId: String?
+    ) -> List<DuplicateMatchResult> = { _, _, _, _, _, _ -> emptyList() },
     isBusy: Boolean,
     onSave: (
         existingId: String?,
@@ -102,11 +119,13 @@ fun AddEditTransactionScreen(
         paymentMethod: String,
         notes: String?,
         sourceIncomeId: String?,
-        sourceIncomeLabel: String?
+        sourceIncomeLabel: String?,
+        walletId: String?
     ) -> Unit,
     onDelete: (String) -> Unit,
     onCancel: () -> Unit,
-    onCreateCategory: (name: String, type: TransactionType) -> Unit
+    onCreateCategory: (name: String, type: TransactionType) -> Unit,
+    onOpenAiSmartCapture: (tabIndex: Int) -> Unit = {}
 ) {
     val financeColors = LocalFinanceColors.current
     val isEditMode = editingTransaction != null
@@ -114,8 +133,12 @@ fun AddEditTransactionScreen(
     var selectedType by remember(editingTransaction) {
         mutableStateOf(editingTransaction?.transactionType ?: TransactionType.EXPENSE)
     }
-    var dateEpochMillis by remember(editingTransaction) {
-        mutableLongStateOf(editingTransaction?.dateEpochMillis ?: System.currentTimeMillis())
+    var dateEpochMillis by remember(editingTransaction, initialDateOverrideMillis) {
+        mutableLongStateOf(
+            editingTransaction?.dateEpochMillis
+                ?: initialDateOverrideMillis
+                ?: System.currentTimeMillis()
+        )
     }
     var selectedCategoryId by remember(editingTransaction) {
         mutableStateOf(editingTransaction?.categoryId.orEmpty())
@@ -129,6 +152,12 @@ fun AddEditTransactionScreen(
     var paymentMethod by remember(editingTransaction) {
         mutableStateOf(editingTransaction?.paymentMethod ?: "Cash")
     }
+    var selectedWalletId by remember(editingTransaction, walletStatuses) {
+        mutableStateOf(
+            editingTransaction?.walletId?.takeIf { it.isNotBlank() }
+                ?: walletStatuses.firstOrNull()?.wallet?.id
+        )
+    }
     var customPaymentMethod by remember { mutableStateOf("") }
     var notes by remember(editingTransaction) {
         mutableStateOf(editingTransaction?.notes.orEmpty())
@@ -141,6 +170,13 @@ fun AddEditTransactionScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showQuickAddCategory by remember { mutableStateOf(false) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var duplicateMatches by remember { mutableStateOf<List<DuplicateMatchResult>>(emptyList()) }
+
+    val selectedMonthLocked = remember(dateEpochMillis) { isDateLocked(dateEpochMillis) }
+    val originalMonthLocked = remember(editingTransaction) {
+        editingTransaction != null && isDateLocked(editingTransaction.dateEpochMillis)
+    }
+    val anyLockBlocked = selectedMonthLocked || originalMonthLocked
 
     val availableIncomeSources = remember(incomeFundStatuses, editingTransaction) {
         incomeFundStatuses.map { status ->
@@ -217,7 +253,65 @@ fun AddEditTransactionScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+
+        if (!isEditMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onOpenAiSmartCapture(2) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("add_shortcut_scan_nota"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Scan Nota AI", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { onOpenAiSmartCapture(1) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("add_shortcut_wa_voice"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("WA / Suara AI", maxLines = 1, softWrap = false)
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        if (anyLockBlocked) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Periode bulan ini sudah ditutup buku. Buka kunci di Kalender Keuangan untuk menyimpan atau mengubah.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
 
         // Segmented Transaction Type Toggle
         Surface(
@@ -602,6 +696,38 @@ fun AddEditTransactionScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
+        if (walletStatuses.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Dompet / Akun Saldo",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                walletStatuses.forEach { ws ->
+                    FilterChip(
+                        selected = selectedWalletId == ws.wallet.id,
+                        onClick = { selectedWalletId = ws.wallet.id },
+                        label = {
+                            Text(
+                                "${ws.wallet.name} (${Formatters.formatRupiah(ws.currentBalance)})",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier.testTag("wallet_chip_${ws.wallet.id}")
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
         // Payment Method
         Text(
             text = "Metode Pembayaran",
@@ -697,22 +823,35 @@ fun AddEditTransactionScreen(
                         } else {
                             null
                         }
-                        onSave(
-                            editingTransaction?.id,
+                        val matches = onCheckDuplicates(
                             dateEpochMillis,
                             selectedType,
-                            chosenCategory,
-                            description.trim(),
                             parsedAmount,
-                            finalMethod,
-                            notes.trim().takeIf { it.isNotEmpty() },
-                            chosenSource?.incomeTransaction?.id,
-                            chosenSource?.incomeTransaction?.description?.ifBlank { chosenSource.incomeTransaction.categoryName }
+                            chosenCategory.id,
+                            description.trim(),
+                            editingTransaction?.id
                         )
+                        if (matches.isNotEmpty()) {
+                            duplicateMatches = matches
+                        } else {
+                            onSave(
+                                editingTransaction?.id,
+                                dateEpochMillis,
+                                selectedType,
+                                chosenCategory,
+                                description.trim(),
+                                parsedAmount,
+                                finalMethod,
+                                notes.trim().takeIf { it.isNotEmpty() },
+                                chosenSource?.incomeTransaction?.id,
+                                chosenSource?.incomeTransaction?.description?.ifBlank { chosenSource.incomeTransaction.categoryName },
+                                selectedWalletId
+                            )
+                        }
                     }
                 }
             },
-            enabled = !isBusy,
+            enabled = !isBusy && !anyLockBlocked,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 54.dp)
@@ -775,7 +914,7 @@ fun AddEditTransactionScreen(
             if (editingTransaction != null) {
                 OutlinedButton(
                     onClick = { showDeleteConfirm = true },
-                    enabled = !isBusy,
+                    enabled = !isBusy && !originalMonthLocked,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
@@ -882,6 +1021,66 @@ fun AddEditTransactionScreen(
             dismissButton = {
                 TextButton(onClick = { showQuickAddCategory = false }) {
                     Text("Batal")
+                }
+            }
+        )
+    }
+
+    if (duplicateMatches.isNotEmpty()) {
+        val firstMatch = duplicateMatches.first()
+        AlertDialog(
+            onDismissRequest = { duplicateMatches = emptyList() },
+            icon = { Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = financeColors.warning) },
+            title = { Text("Terdeteksi Transaksi Ganda") },
+            text = {
+                Text(
+                    "${firstMatch.reason}: \"${firstMatch.existingTransaction.description}\" (${Formatters.formatRupiah(firstMatch.existingTransaction.amount)}) pada ${firstMatch.existingTransaction.dateFormatted}. Tetap simpan transaksi ini?"
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        duplicateMatches = emptyList()
+                        val parsedAmount = amountDigits.toLongOrNull() ?: 0L
+                        val chosenCategory = filteredCategories.firstOrNull { it.id == selectedCategoryId }
+                            ?: filteredCategories.firstOrNull()
+                            ?: TransactionCategory(
+                                id = if (selectedType == TransactionType.INCOME) "inc_lainnya" else "exp_lainnya",
+                                name = if (selectedType == TransactionType.INCOME) "Pendapatan lainnya" else "Pengeluaran lainnya",
+                                type = selectedType.name
+                            )
+                        val finalMethod = if (paymentMethod == "Lainnya" && customPaymentMethod.isNotBlank()) {
+                            customPaymentMethod.trim()
+                        } else {
+                            paymentMethod
+                        }
+                        val chosenSource = if (selectedType == TransactionType.EXPENSE && selectedSourceIncomeId != null) {
+                            availableIncomeSources.firstOrNull { it.incomeTransaction.id == selectedSourceIncomeId }
+                        } else {
+                            null
+                        }
+                        onSave(
+                            editingTransaction?.id,
+                            dateEpochMillis,
+                            selectedType,
+                            chosenCategory,
+                            description.trim(),
+                            parsedAmount,
+                            finalMethod,
+                            notes.trim().takeIf { it.isNotEmpty() },
+                            chosenSource?.incomeTransaction?.id,
+                            chosenSource?.incomeTransaction?.description?.ifBlank { chosenSource.incomeTransaction.categoryName },
+                            selectedWalletId
+                        )
+                    },
+                    modifier = Modifier.testTag("duplicate_force_save_button")
+                ) {
+                    Text("Simpan Tetap")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { duplicateMatches = emptyList() }) {
+                    Text("Periksa Lagi")
                 }
             }
         )

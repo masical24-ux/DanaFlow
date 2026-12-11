@@ -1,30 +1,45 @@
 package com.example.ui
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.AiChatTurn
+import com.example.ai.AiInputSource
+import com.example.ai.DanaFlowAiService
+import com.example.ai.FinancialContextSnapshot
+import com.example.ai.ParsedTransactionDraft
 import com.example.data.model.FinancialTransaction
+import com.example.data.model.MonthlyClosure
 import com.example.data.model.RecurringFrequency
 import com.example.data.model.RecurringTemplateKind
 import com.example.data.model.RecurringTransaction
 import com.example.data.model.SavingsEntry
 import com.example.data.model.SavingsEntryType
 import com.example.data.model.SavingsGoal
-import com.example.data.model.SyncStatus
 import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
 import com.example.data.model.UserProfile
+import com.example.data.model.Wallet
+import com.example.data.model.WalletTransfer
+import com.example.data.model.WalletType
 import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.ThemePreferences
 import com.example.data.repository.FinanceRepository
-import com.example.export.CategoryBreakdown
-import com.example.export.ReportBarPoint
+import com.example.data.sheets.BotWaCommandRow
 import com.example.export.ReportData
 import com.example.export.ReportPeriod
+import com.example.util.DuplicateMatchResult
+import com.example.util.DuplicateTransactionDetector
 import com.example.util.Formatters
+import com.example.util.WhatsAppBotCommand
+import com.example.util.WhatsAppBotHelper
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -34,6 +49,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -42,49 +58,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Calendar
+import java.util.UUID
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
     data class Error(val message: String) : UiState<Nothing>
 }
-
-data class MonthlyCashflowPoint(
-    val label: String,
-    val year: Int,
-    val monthZeroBased: Int,
-    val income: Long,
-    val expense: Long,
-    val cumulativeBalance: Long
-)
-
-data class IncomeFundStatus(
-    val incomeTransaction: FinancialTransaction,
-    val allocatedUsed: Long,
-    val remainingAmount: Long
-)
-
-data class RecurringNotificationSignal(
-    val dueReminders: List<RecurringTransaction>,
-    val autoExecutedTitles: List<String>
-)
-
-data class DashboardMetrics(
-    val initialBalance: Long,
-    val totalBalance: Long,
-    val monthIncome: Long,
-    val monthExpense: Long,
-    val monthNetDifference: Long,
-    val todayIncome: Long = 0L,
-    val todayExpense: Long = 0L,
-    val monthTransactionCount: Int = 0,
-    val topExpenseCategoryName: String? = null,
-    val topExpenseCategoryAmount: Long = 0L,
-    val savingsRatePercent: Int = 0,
-    val monthlySeries: List<MonthlyCashflowPoint>,
-    val recentTransactions: List<FinancialTransaction>,
-    val pendingSyncCount: Int
-)
 
 enum class TransactionTypeFilter(val labelId: String) {
     ALL("Semua"),
@@ -119,18 +99,23 @@ class FinanceViewModel(
     private val themePreferences: ThemePreferences,
     private val currentUserId: String,
     private val initialDisplayName: String,
-    private val initialEmail: String
+    private val initialEmail: String,
+    private val aiService: DanaFlowAiService = DanaFlowAiService()
 ) : ViewModel() {
 
     private val recurringMutex = Mutex()
     private val executedDueGuard = mutableSetOf<String>()
     private var lastNotifiedDueKey: String = ""
+    private var lastLowBalanceNotifiedKey: String = ""
 
     private val _events = MutableSharedFlow<SnackbarEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<SnackbarEvent> = _events.asSharedFlow()
 
     private val _notificationSignals = MutableSharedFlow<RecurringNotificationSignal>(extraBufferCapacity = 4)
     val notificationSignals: SharedFlow<RecurringNotificationSignal> = _notificationSignals.asSharedFlow()
+
+    private val _lowBalanceSignals = MutableSharedFlow<Pair<Long, Long>>(extraBufferCapacity = 4)
+    val lowBalanceSignals: SharedFlow<Pair<Long, Long>> = _lowBalanceSignals.asSharedFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -144,6 +129,36 @@ class FinanceViewModel(
     private val _reportAnchorMillis = MutableStateFlow(System.currentTimeMillis())
     val reportAnchorMillis: StateFlow<Long> = _reportAnchorMillis.asStateFlow()
 
+    // AI Assistant & Smart Extraction states
+    private val _aiChatMessages = MutableStateFlow<List<AiChatTurn>>(emptyList())
+    val aiChatMessages: StateFlow<List<AiChatTurn>> = _aiChatMessages.asStateFlow()
+
+    private val _aiStreamingReply = MutableStateFlow<String?>(null)
+    val aiStreamingReply: StateFlow<String?> = _aiStreamingReply.asStateFlow()
+
+    private val _aiIsResponding = MutableStateFlow(false)
+    val aiIsResponding: StateFlow<Boolean> = _aiIsResponding.asStateFlow()
+
+    private val _aiParseBusy = MutableStateFlow(false)
+    val aiParseBusy: StateFlow<Boolean> = _aiParseBusy.asStateFlow()
+
+    private val _aiParseError = MutableStateFlow<String?>(null)
+    val aiParseError: StateFlow<String?> = _aiParseError.asStateFlow()
+
+    private val _aiPendingDraft = MutableStateFlow<ParsedTransactionDraft?>(null)
+    val aiPendingDraft: StateFlow<ParsedTransactionDraft?> = _aiPendingDraft.asStateFlow()
+
+    private val _aiLastReceiptUri = MutableStateFlow<Uri?>(null)
+    val aiLastReceiptUri: StateFlow<Uri?> = _aiLastReceiptUri.asStateFlow()
+
+    private val _pendingBotCommands = MutableStateFlow<List<BotWaCommandRow>>(emptyList())
+    val pendingBotCommands: StateFlow<List<BotWaCommandRow>> = _pendingBotCommands.asStateFlow()
+
+    private val _botCommandReply = MutableStateFlow<String?>(null)
+    val botCommandReply: StateFlow<String?> = _botCommandReply.asStateFlow()
+
+    private var activeBotCommandId: String? = null
+
     val themeMode: StateFlow<ThemeMode> = themePreferences.themeMode
         .stateIn(
             scope = viewModelScope,
@@ -151,102 +166,30 @@ class FinanceViewModel(
             initialValue = ThemeMode.LIGHT
         )
 
-    val userProfileState: StateFlow<UiState<UserProfile?>> = repository.observeUserProfile(currentUserId)
-        .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing profile", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "Gagal memuat profil"))
-        }
+    val whatsappNumber: StateFlow<String> = themePreferences.whatsappNumber
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
+            initialValue = ""
         )
 
-    val transactionsState: StateFlow<UiState<List<FinancialTransaction>>> = repository.observeTransactions(currentUserId)
-        .map<List<FinancialTransaction>, UiState<List<FinancialTransaction>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing transactions", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "Gagal memuat transaksi"))
-        }
+    val lowBalanceThreshold: StateFlow<Long> = themePreferences.lowBalanceThreshold
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
+            initialValue = ThemePreferences.DEFAULT_LOW_BALANCE_THRESHOLD
         )
 
-    val categoriesState: StateFlow<UiState<List<TransactionCategory>>> = repository.observeCategories(currentUserId)
-        .map<List<TransactionCategory>, UiState<List<TransactionCategory>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing categories", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "Gagal memuat kategori"))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
-
-    val savingsGoalsState: StateFlow<UiState<List<SavingsGoal>>> = repository.observeSavingsGoals(currentUserId)
-        .map<List<SavingsGoal>, UiState<List<SavingsGoal>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing savings goals", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "Gagal memuat target tabungan"))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
-
-    val savingsEntriesState: StateFlow<UiState<List<SavingsEntry>>> = repository.observeSavingsEntries(currentUserId)
-        .map<List<SavingsEntry>, UiState<List<SavingsEntry>>> { UiState.Success(it) }
-        .catch { error ->
-            val firestoreError = generateSequence(error) { it.cause }
-                .filterIsInstance<FirebaseFirestoreException>()
-                .firstOrNull()
-            if (firestoreError == null && error is CancellationException) throw error
-            val rootError = firestoreError ?: error
-            Log.w(TAG, "Error observing savings entries", rootError)
-            emit(UiState.Error(rootError.localizedMessage ?: "Gagal memuat riwayat tabungan"))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
-
-    val recurringTransactionsState: StateFlow<UiState<List<RecurringTransaction>>> =
-        repository.observeRecurringTransactions(currentUserId)
-            .map<List<RecurringTransaction>, UiState<List<RecurringTransaction>>> { UiState.Success(it) }
+    private fun <T> Flow<T>.asFirestoreUiState(errorLabel: String): StateFlow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
                 val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing recurring rules", rootError)
-                emit(UiState.Error(rootError.localizedMessage ?: "Gagal memuat transaksi berulang"))
+                Log.w(TAG, errorLabel, rootError)
+                emit(UiState.Error(rootError.localizedMessage ?: errorLabel))
             }
             .stateIn(
                 scope = viewModelScope,
@@ -254,11 +197,69 @@ class FinanceViewModel(
                 initialValue = UiState.Loading
             )
 
+    val userProfileState: StateFlow<UiState<UserProfile?>> =
+        repository.observeUserProfile(currentUserId).asFirestoreUiState("Gagal memuat profil")
+
+    val transactionsState: StateFlow<UiState<List<FinancialTransaction>>> =
+        repository.observeTransactions(currentUserId).asFirestoreUiState("Gagal memuat transaksi")
+
+    val categoriesState: StateFlow<UiState<List<TransactionCategory>>> =
+        repository.observeCategories(currentUserId).asFirestoreUiState("Gagal memuat kategori")
+
+    val savingsGoalsState: StateFlow<UiState<List<SavingsGoal>>> =
+        repository.observeSavingsGoals(currentUserId).asFirestoreUiState("Gagal memuat target tabungan")
+
+    val savingsEntriesState: StateFlow<UiState<List<SavingsEntry>>> =
+        repository.observeSavingsEntries(currentUserId).asFirestoreUiState("Gagal memuat riwayat tabungan")
+
+    val recurringTransactionsState: StateFlow<UiState<List<RecurringTransaction>>> =
+        repository.observeRecurringTransactions(currentUserId).asFirestoreUiState("Gagal memuat transaksi berulang")
+
+    val walletsState: StateFlow<UiState<List<Wallet>>> =
+        repository.observeWallets(currentUserId).asFirestoreUiState("Gagal memuat dompet")
+
+    val walletTransfersState: StateFlow<UiState<List<WalletTransfer>>> =
+        repository.observeWalletTransfers(currentUserId).asFirestoreUiState("Gagal memuat transfer dompet")
+
+    val monthlyClosuresState: StateFlow<UiState<List<MonthlyClosure>>> =
+        repository.observeMonthlyClosures(currentUserId).asFirestoreUiState("Gagal memuat tutup buku")
+
+    val lockedMonthKeys: StateFlow<Set<String>> = monthlyClosuresState
+        .map { state ->
+            val list = (state as? UiState.Success)?.data ?: emptyList()
+            list.filter { it.locked }.map { it.monthKey }.toSet()
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptySet()
+        )
+
+    val walletStatuses: StateFlow<List<WalletStatus>> = combine(
+        walletsState,
+        transactionsState,
+        walletTransfersState
+    ) { wState, txState, trState ->
+        val wallets = (wState as? UiState.Success)?.data ?: emptyList()
+        val txs = (txState as? UiState.Success)?.data ?: emptyList()
+        val transfers = (trState as? UiState.Success)?.data ?: emptyList()
+        FinanceComputations.computeWalletStatuses(wallets, txs, transfers)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
     val incomeAllocationMap: StateFlow<Map<String, Long>> = transactionsState
         .map { state ->
             val txs = (state as? UiState.Success)?.data ?: emptyList()
-            computeIncomeAllocationMap(txs)
+            FinanceComputations.computeIncomeAllocationMap(txs)
         }
+        .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
@@ -271,8 +272,9 @@ class FinanceViewModel(
         incomeAllocationMap
     ) { state, allocMap ->
         val txs = (state as? UiState.Success)?.data ?: emptyList()
-        computeIncomeFundStatuses(txs, allocMap)
-    }.flowOn(Dispatchers.Default)
+        FinanceComputations.computeIncomeFundStatuses(txs, allocMap)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -287,6 +289,7 @@ class FinanceViewModel(
                 rule.active && rule.reminderEnabled && Formatters.daysUntil(rule.nextDueEpochMillis, now) <= 3
             }.sortedBy { it.nextDueEpochMillis }
         }
+        .distinctUntilChanged()
         .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
@@ -300,8 +303,9 @@ class FinanceViewModel(
     ) { txState, profileState ->
         val list = (txState as? UiState.Success)?.data ?: emptyList()
         val initialBal = (profileState as? UiState.Success)?.data?.initialBalance ?: 0L
-        computeDashboardMetrics(list, initialBal)
-    }.flowOn(Dispatchers.Default)
+        FinanceComputations.computeDashboardMetrics(list, initialBal)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -317,13 +321,72 @@ class FinanceViewModel(
             )
         )
 
+    val smartAlerts: StateFlow<SmartAlertsSummary> = combine(
+        dashboardMetrics,
+        walletStatuses,
+        dueRecurringReminders,
+        lowBalanceThreshold,
+        transactionsState
+    ) { metrics, wallets, due, threshold, txState ->
+        val hasLoadedTxs = txState is UiState.Success
+        val isLow = hasLoadedTxs && threshold > 0L && metrics.totalBalance <= threshold
+        val negWallets = wallets.filter { it.currentBalance < 0L }
+        SmartAlertsSummary(
+            isLowBalance = isLow,
+            currentTotalBalance = metrics.totalBalance,
+            lowBalanceThreshold = threshold,
+            negativeWallets = negWallets,
+            dueReminders = due
+        )
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = SmartAlertsSummary()
+        )
+
+    val aiFinancialSnapshot: StateFlow<FinancialContextSnapshot> = combine(
+        userProfileState,
+        transactionsState,
+        walletStatuses,
+        dueRecurringReminders,
+        savingsGoalsState
+    ) { profState, txState, wStatuses, due, goals ->
+        val profile = (profState as? UiState.Success)?.data
+        val txs = (txState as? UiState.Success)?.data ?: emptyList()
+        val goalList = (goals as? UiState.Success)?.data ?: emptyList()
+        FinanceComputations.buildFinancialContextSnapshot(
+            userName = profile?.displayName?.ifBlank { initialDisplayName } ?: initialDisplayName,
+            transactions = txs,
+            initialBalance = profile?.initialBalance ?: 0L,
+            walletStatuses = wStatuses,
+            dueReminders = due,
+            savingsGoals = goalList
+        )
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = FinanceComputations.buildFinancialContextSnapshot(
+                userName = initialDisplayName,
+                transactions = emptyList(),
+                initialBalance = 0L,
+                walletStatuses = emptyList(),
+                dueReminders = emptyList(),
+                savingsGoals = emptyList()
+            )
+        )
+
     val filteredTransactions: StateFlow<List<FinancialTransaction>> = combine(
         transactionsState,
         _filterState
     ) { txState, filter ->
         val all = (txState as? UiState.Success)?.data ?: emptyList()
-        applyFilters(all, filter)
-    }.flowOn(Dispatchers.Default)
+        FinanceComputations.applyFilters(all, filter)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -340,12 +403,15 @@ class FinanceViewModel(
         val all = (txState as? UiState.Success)?.data ?: emptyList()
         val cats = (catState as? UiState.Success)?.data ?: emptyList()
         val initialBal = (profileState as? UiState.Success)?.data?.initialBalance ?: 0L
-        buildReportData(all, cats, initialBal, period, anchor)
-    }.flowOn(Dispatchers.Default)
+        FinanceComputations.buildReportData(all, cats, initialBal, period, anchor)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = buildReportData(emptyList(), emptyList(), 0L, ReportPeriod.MONTHLY, System.currentTimeMillis())
+            initialValue = FinanceComputations.buildReportData(
+                emptyList(), emptyList(), 0L, ReportPeriod.MONTHLY, System.currentTimeMillis()
+            )
         )
 
     init {
@@ -366,11 +432,60 @@ class FinanceViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            smartAlerts.collect { alert ->
+                if (alert.isLowBalance) {
+                    val key = "${alert.currentTotalBalance}_${alert.lowBalanceThreshold}"
+                    if (key != lastLowBalanceNotifiedKey) {
+                        lastLowBalanceNotifiedKey = key
+                        _lowBalanceSignals.tryEmit(alert.currentTotalBalance to alert.lowBalanceThreshold)
+                    }
+                } else {
+                    lastLowBalanceNotifiedKey = ""
+                }
+            }
+        }
+    }
+
+    fun isDateLocked(epochMillis: Long): Boolean {
+        return Formatters.monthKey(epochMillis) in lockedMonthKeys.value
+    }
+
+    fun findPotentialDuplicates(
+        dateEpochMillis: Long,
+        type: TransactionType,
+        amount: Long,
+        categoryId: String,
+        description: String,
+        ignoreTransactionId: String? = null
+    ): List<DuplicateMatchResult> {
+        val txs = (transactionsState.value as? UiState.Success)?.data ?: emptyList()
+        return DuplicateTransactionDetector.findPotentialDuplicates(
+            dateEpochMillis = dateEpochMillis,
+            type = type,
+            amount = amount,
+            categoryId = categoryId,
+            description = description,
+            existingTransactions = txs,
+            ignoreTransactionId = ignoreTransactionId
+        )
     }
 
     fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { themePreferences.setThemeMode(mode) }
+    }
+
+    fun setWhatsappNumber(number: String) {
         viewModelScope.launch {
-            themePreferences.setThemeMode(mode)
+            themePreferences.setWhatsappNumber(number)
+            _events.tryEmit(SnackbarEvent("Nomor WhatsApp asisten diperbarui"))
+        }
+    }
+
+    fun setLowBalanceThreshold(amount: Long) {
+        viewModelScope.launch {
+            themePreferences.setLowBalanceThreshold(amount)
+            _events.tryEmit(SnackbarEvent("Batas peringatan saldo menipis diatur ke ${Formatters.formatRupiah(amount)}"))
         }
     }
 
@@ -380,12 +495,8 @@ class FinanceViewModel(
             val res = repository.updateUserProfileInfo(currentUserId, username, displayName)
             _isBusy.value = false
             res.fold(
-                onSuccess = {
-                    _events.tryEmit(SnackbarEvent("Profil & username berhasil diperbarui"))
-                },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal memperbarui profil", isError = true))
-                }
+                onSuccess = { _events.tryEmit(SnackbarEvent("Profil & username berhasil diperbarui")) },
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal memperbarui profil", isError = true)) }
             )
         }
     }
@@ -396,12 +507,8 @@ class FinanceViewModel(
             val res = repository.updateInitialBalance(currentUserId, amount)
             _isBusy.value = false
             res.fold(
-                onSuccess = {
-                    _events.tryEmit(SnackbarEvent("Saldo awal diperbarui menjadi ${Formatters.formatRupiah(amount)}"))
-                },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal memperbarui saldo awal", isError = true))
-                }
+                onSuccess = { _events.tryEmit(SnackbarEvent("Saldo awal diperbarui menjadi ${Formatters.formatRupiah(amount)}")) },
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal memperbarui saldo awal", isError = true)) }
             )
         }
     }
@@ -465,6 +572,17 @@ class FinanceViewModel(
         _reportAnchorMillis.value = System.currentTimeMillis()
     }
 
+    private fun resolveTargetWallet(walletId: String?, paymentMethod: String): Pair<String?, String?> {
+        val wallets = (walletsState.value as? UiState.Success)?.data ?: emptyList()
+        if (wallets.isEmpty()) return null to null
+        val explicit = walletId?.trim()?.takeIf { it.isNotEmpty() }?.let { id -> wallets.firstOrNull { it.id == id } }
+        val chosen = explicit ?: FinanceComputations.resolveWalletForTransaction(
+            FinancialTransaction(paymentMethod = paymentMethod),
+            wallets
+        )
+        return chosen?.id to chosen?.name
+    }
+
     fun saveTransaction(
         existingId: String?,
         dateEpochMillis: Long,
@@ -476,9 +594,36 @@ class FinanceViewModel(
         notes: String?,
         sourceIncomeId: String? = null,
         sourceIncomeLabel: String? = null,
+        walletId: String? = null,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
+            if (isDateLocked(dateEpochMillis)) {
+                val cal = Calendar.getInstance().apply { timeInMillis = dateEpochMillis }
+                val label = Formatters.formatMonthYearId(cal.get(Calendar.MONTH), cal.get(Calendar.YEAR))
+                _events.tryEmit(
+                    SnackbarEvent(
+                        "Periode $label sudah ditutup buku. Buka kunci di Kalender Keuangan terlebih dahulu.",
+                        isError = true
+                    )
+                )
+                return@launch
+            }
+            if (!existingId.isNullOrBlank()) {
+                val existingTx = (transactionsState.value as? UiState.Success)?.data?.firstOrNull { it.id == existingId }
+                if (existingTx != null && isDateLocked(existingTx.dateEpochMillis)) {
+                    val cal = Calendar.getInstance().apply { timeInMillis = existingTx.dateEpochMillis }
+                    val label = Formatters.formatMonthYearId(cal.get(Calendar.MONTH), cal.get(Calendar.YEAR))
+                    _events.tryEmit(
+                        SnackbarEvent(
+                            "Transaksi asli berada di periode $label yang sudah ditutup buku.",
+                            isError = true
+                        )
+                    )
+                    return@launch
+                }
+            }
+
             _isBusy.value = true
             val profile = (userProfileState.value as? UiState.Success)?.data
             val effectiveSourceId = if (type == TransactionType.EXPENSE) {
@@ -491,6 +636,7 @@ class FinanceViewModel(
             } else {
                 null
             }
+            val (resolvedWalletId, resolvedWalletName) = resolveTargetWallet(walletId, paymentMethod)
             val tx = FinancialTransaction(
                 id = existingId.orEmpty(),
                 userId = currentUserId,
@@ -504,7 +650,9 @@ class FinanceViewModel(
                 paymentMethod = paymentMethod,
                 notes = notes?.trim()?.takeIf { it.isNotEmpty() },
                 sourceIncomeId = effectiveSourceId,
-                sourceIncomeLabel = effectiveSourceLabel
+                sourceIncomeLabel = effectiveSourceLabel,
+                walletId = resolvedWalletId,
+                walletName = resolvedWalletName
             )
             val result = repository.saveTransaction(
                 userId = currentUserId,
@@ -529,6 +677,18 @@ class FinanceViewModel(
 
     fun deleteTransaction(transactionId: String, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
+            val existingTx = (transactionsState.value as? UiState.Success)?.data?.firstOrNull { it.id == transactionId }
+            if (existingTx != null && isDateLocked(existingTx.dateEpochMillis)) {
+                val cal = Calendar.getInstance().apply { timeInMillis = existingTx.dateEpochMillis }
+                val label = Formatters.formatMonthYearId(cal.get(Calendar.MONTH), cal.get(Calendar.YEAR))
+                _events.tryEmit(
+                    SnackbarEvent(
+                        "Transaksi pada periode $label tidak dapat dihapus karena buku sudah dikunci.",
+                        isError = true
+                    )
+                )
+                return@launch
+            }
             _isBusy.value = true
             val profile = (userProfileState.value as? UiState.Success)?.data
             val result = repository.deleteTransaction(currentUserId, transactionId, profile)
@@ -565,9 +725,7 @@ class FinanceViewModel(
                     onSuccess()
                 },
                 onFailure = { err ->
-                    _events.tryEmit(
-                        SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan kategori", isError = true)
-                    )
+                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan kategori", isError = true))
                 }
             )
         }
@@ -579,14 +737,8 @@ class FinanceViewModel(
             val result = repository.deleteCategory(currentUserId, categoryId)
             _isBusy.value = false
             result.fold(
-                onSuccess = {
-                    _events.tryEmit(SnackbarEvent("Kategori \"$categoryName\" dihapus"))
-                },
-                onFailure = { err ->
-                    _events.tryEmit(
-                        SnackbarEvent(err.localizedMessage ?: "Gagal menghapus kategori", isError = true)
-                    )
-                }
+                onSuccess = { _events.tryEmit(SnackbarEvent("Kategori \"$categoryName\" dihapus")) },
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus kategori", isError = true)) }
             )
         }
     }
@@ -608,32 +760,20 @@ class FinanceViewModel(
             )
             _isBusy.value = false
             result.fold(
-                onSuccess = {
-                    _events.tryEmit(SnackbarEvent("Pengaturan Google Spreadsheet disimpan"))
-                },
-                onFailure = { err ->
-                    _events.tryEmit(
-                        SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan pengaturan", isError = true)
-                    )
-                }
+                onSuccess = { _events.tryEmit(SnackbarEvent("Pengaturan Google Spreadsheet disimpan")) },
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan pengaturan", isError = true)) }
             )
         }
     }
 
-    fun testSpreadsheetConnection(
-        appsScriptUrl: String,
-        spreadsheetUrlOrId: String,
-        sheetName: String
-    ) {
+    fun testSpreadsheetConnection(appsScriptUrl: String, spreadsheetUrlOrId: String, sheetName: String) {
         viewModelScope.launch {
             _isBusy.value = true
             val result = repository.testSpreadsheetConnection(appsScriptUrl, spreadsheetUrlOrId, sheetName)
             _isBusy.value = false
             result.fold(
                 onSuccess = { msg -> _events.tryEmit(SnackbarEvent(msg, isError = false)) },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Koneksi gagal", isError = true))
-                }
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Koneksi gagal", isError = true)) }
             )
         }
     }
@@ -646,12 +786,8 @@ class FinanceViewModel(
             val result = repository.pushAllToSheets(currentUserId, list, profile)
             _isBusy.value = false
             result.fold(
-                onSuccess = { count ->
-                    _events.tryEmit(SnackbarEvent("Berhasil mencadangkan $count transaksi ke Google Spreadsheet"))
-                },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal backup ke Sheets", isError = true))
-                }
+                onSuccess = { count -> _events.tryEmit(SnackbarEvent("Berhasil mencadangkan $count transaksi ke Google Spreadsheet")) },
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal backup ke Sheets", isError = true)) }
             )
         }
     }
@@ -673,9 +809,7 @@ class FinanceViewModel(
                     }
                     _events.tryEmit(SnackbarEvent(msg))
                 },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal membaca Sheets", isError = true))
-                }
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal membaca Sheets", isError = true)) }
             )
         }
     }
@@ -684,6 +818,7 @@ class FinanceViewModel(
         _events.tryEmit(SnackbarEvent(message, isError))
     }
 
+    // --- Savings Goals ---
     fun saveSavingsGoal(
         goalId: String?,
         title: String,
@@ -714,9 +849,7 @@ class FinanceViewModel(
                     _events.tryEmit(SnackbarEvent("Target tabungan \"$title\" disimpan"))
                     onSuccess()
                 },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan target", isError = true))
-                }
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan target", isError = true)) }
             )
         }
     }
@@ -728,9 +861,7 @@ class FinanceViewModel(
             _isBusy.value = false
             res.fold(
                 onSuccess = { _events.tryEmit(SnackbarEvent("Target \"$title\" dihapus")) },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus target", isError = true))
-                }
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus target", isError = true)) }
             )
         }
     }
@@ -760,13 +891,12 @@ class FinanceViewModel(
                     _events.tryEmit(SnackbarEvent("$label ${Formatters.formatRupiah(amount)} untuk ${goal.title} berhasil dicatat"))
                     onSuccess()
                 },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mencatat mutasi tabungan", isError = true))
-                }
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mencatat mutasi tabungan", isError = true)) }
             )
         }
     }
 
+    // --- Recurring Transactions ---
     fun saveRecurringTransaction(
         existingId: String?,
         title: String,
@@ -807,17 +937,14 @@ class FinanceViewModel(
                     _events.tryEmit(SnackbarEvent("Jadwal \"$title\" disimpan"))
                     onSuccess()
                 },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan jadwal", isError = true))
-                }
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan jadwal", isError = true)) }
             )
         }
     }
 
     fun toggleRecurringActive(ruleId: String, active: Boolean) {
         viewModelScope.launch {
-            val res = repository.toggleRecurringActive(currentUserId, ruleId, active)
-            res.onFailure { err ->
+            repository.toggleRecurringActive(currentUserId, ruleId, active).onFailure { err ->
                 _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mengubah status jadwal", isError = true))
             }
         }
@@ -830,26 +957,26 @@ class FinanceViewModel(
             _isBusy.value = false
             res.fold(
                 onSuccess = { _events.tryEmit(SnackbarEvent("Jadwal \"$title\" dihapus")) },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus jadwal", isError = true))
-                }
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus jadwal", isError = true)) }
             )
         }
     }
 
     fun executeRecurringNow(rule: RecurringTransaction) {
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val txDate = if (rule.nextDueEpochMillis <= now) rule.nextDueEpochMillis else now
+            if (isDateLocked(txDate)) {
+                _events.tryEmit(SnackbarEvent("Bulan transaksi terjadwal sudah ditutup buku.", isError = true))
+                return@launch
+            }
             _isBusy.value = true
             val profile = (userProfileState.value as? UiState.Success)?.data
             val res = repository.executeRecurringTransaction(currentUserId, rule, profile)
             _isBusy.value = false
             res.fold(
-                onSuccess = {
-                    _events.tryEmit(SnackbarEvent("\"${rule.title}\" dicatat & jadwal diperbarui"))
-                },
-                onFailure = { err ->
-                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mencatat jadwal", isError = true))
-                }
+                onSuccess = { _events.tryEmit(SnackbarEvent("\"${rule.title}\" dicatat & jadwal diperbarui")) },
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mencatat jadwal", isError = true)) }
             )
         }
     }
@@ -863,7 +990,10 @@ class FinanceViewModel(
 
             for (rule in rules) {
                 val guardKey = "${rule.id}_${rule.nextDueEpochMillis}"
-                if (rule.active && rule.autoCreateEnabled && rule.nextDueEpochMillis <= endToday && guardKey !in executedDueGuard) {
+                val targetDate = if (rule.nextDueEpochMillis <= now) rule.nextDueEpochMillis else now
+                if (rule.active && rule.autoCreateEnabled && rule.nextDueEpochMillis <= endToday &&
+                    guardKey !in executedDueGuard && !isDateLocked(targetDate)
+                ) {
                     executedDueGuard.add(guardKey)
                     val outcome = repository.executeRecurringTransaction(currentUserId, rule, profile)
                     if (outcome.isSuccess) {
@@ -875,9 +1005,7 @@ class FinanceViewModel(
             }
 
             if (autoExecutedTitles.isNotEmpty()) {
-                _events.tryEmit(
-                    SnackbarEvent("${autoExecutedTitles.size} transaksi berulang otomatis dicatat")
-                )
+                _events.tryEmit(SnackbarEvent("${autoExecutedTitles.size} transaksi berulang otomatis dicatat"))
             }
 
             val upcomingOrDue = rules.filter { rule ->
@@ -899,434 +1027,424 @@ class FinanceViewModel(
         }
     }
 
-    internal fun computeDashboardMetrics(
-        transactions: List<FinancialTransaction>,
+    // --- Multi-Dompet & Transfer Antar-Dompet ---
+    fun saveWallet(
+        walletId: String?,
+        name: String,
+        walletType: WalletType,
         initialBalance: Long,
-        nowMillis: Long = System.currentTimeMillis()
-    ): DashboardMetrics {
-        val nowCal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-        val curYear = nowCal.get(Calendar.YEAR)
-        val curMonth = nowCal.get(Calendar.MONTH)
-        val todayStart = Formatters.startOfDayMillis(nowMillis)
-        val todayEnd = Formatters.endOfDayMillis(nowMillis)
-
-        // Precompute last 6 months metadata & end-of-month boundaries once
-        val bucketYears = IntArray(6)
-        val bucketMonths = IntArray(6)
-        val bucketLabels = Array(6) { "" }
-        val bucketEndMillis = LongArray(6)
-        val bucketIncome = LongArray(6)
-        val bucketExpense = LongArray(6)
-        val bucketCumDelta = LongArray(6)
-
-        val helperCal = Calendar.getInstance()
-        for (i in 0 until 6) {
-            val offset = 5 - i
-            helperCal.timeInMillis = nowMillis
-            helperCal.set(Calendar.DAY_OF_MONTH, 1)
-            helperCal.add(Calendar.MONTH, -offset)
-            val y = helperCal.get(Calendar.YEAR)
-            val m = helperCal.get(Calendar.MONTH)
-            bucketYears[i] = y
-            bucketMonths[i] = m
-            bucketLabels[i] = Formatters.formatShortMonth(m)
-
-            helperCal.clear()
-            helperCal.set(Calendar.DAY_OF_MONTH, 1)
-            helperCal.set(Calendar.YEAR, y)
-            helperCal.set(Calendar.MONTH, m)
-            helperCal.set(Calendar.DAY_OF_MONTH, helperCal.getActualMaximum(Calendar.DAY_OF_MONTH))
-            helperCal.set(Calendar.HOUR_OF_DAY, 23)
-            helperCal.set(Calendar.MINUTE, 59)
-            helperCal.set(Calendar.SECOND, 59)
-            helperCal.set(Calendar.MILLISECOND, 999)
-            bucketEndMillis[i] = helperCal.timeInMillis
-        }
-
-        var totalIncomeAll = 0L
-        var totalExpenseAll = 0L
-        var monthIncome = 0L
-        var monthExpense = 0L
-        var todayIncome = 0L
-        var todayExpense = 0L
-        var monthTxCount = 0
-        var pendingCount = 0
-        val expenseByCategory = linkedMapOf<String, Long>()
-
-        // Single O(N) pass over all transactions
-        for (tx in transactions) {
-            val isIncome = tx.transactionType == TransactionType.INCOME
-            val amt = tx.amount
-            val signedAmt = if (isIncome) amt else -amt
-            if (isIncome) totalIncomeAll += amt else totalExpenseAll += amt
-
-            if (tx.syncState == SyncStatus.PENDING || tx.syncState == SyncStatus.ERROR) {
-                pendingCount++
-            }
-
-            val ts = tx.dateEpochMillis
-            if (ts in todayStart..todayEnd) {
-                if (isIncome) todayIncome += amt else todayExpense += amt
-            }
-
-            helperCal.timeInMillis = ts
-            val txYear = helperCal.get(Calendar.YEAR)
-            val txMonth = helperCal.get(Calendar.MONTH)
-
-            if (txYear == curYear && txMonth == curMonth) {
-                monthTxCount++
-                if (isIncome) {
-                    monthIncome += amt
-                } else {
-                    monthExpense += amt
-                    val catName = tx.categoryName.ifBlank { "Lainnya" }
-                    expenseByCategory[catName] = (expenseByCategory[catName] ?: 0L) + amt
-                }
-            }
-
-            for (b in 0 until 6) {
-                if (txYear == bucketYears[b] && txMonth == bucketMonths[b]) {
-                    if (isIncome) bucketIncome[b] += amt else bucketExpense[b] += amt
-                }
-                if (ts <= bucketEndMillis[b]) {
-                    bucketCumDelta[b] += signedAmt
-                }
-            }
-        }
-
-        val monthlySeries = List(6) { b ->
-            MonthlyCashflowPoint(
-                label = bucketLabels[b],
-                year = bucketYears[b],
-                monthZeroBased = bucketMonths[b],
-                income = bucketIncome[b],
-                expense = bucketExpense[b],
-                cumulativeBalance = initialBalance + bucketCumDelta[b]
+        iconKey: String,
+        colorHex: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.saveWallet(
+                userId = currentUserId,
+                walletId = walletId,
+                name = name,
+                walletType = walletType,
+                initialBalance = initialBalance,
+                iconKey = iconKey,
+                colorHex = colorHex
+            )
+            _isBusy.value = false
+            res.fold(
+                onSuccess = { _events.tryEmit(SnackbarEvent("Dompet \"$name\" disimpan")) },
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menyimpan dompet", isError = true)) }
             )
         }
+    }
 
-        val topExpense = expenseByCategory.maxByOrNull { it.value }
-        val monthNet = monthIncome - monthExpense
-        val savingsRate = if (monthIncome > 0L) {
-            ((monthNet.toDouble() / monthIncome.toDouble()) * 100.0).toInt().coerceIn(-999, 100)
-        } else {
-            0
+    fun deleteWallet(wallet: Wallet) {
+        if (wallet.defaultWallet) {
+            _events.tryEmit(SnackbarEvent("Dompet utama bawaan tidak dapat dihapus.", isError = true))
+            return
         }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteWallet(currentUserId, wallet.id)
+            _isBusy.value = false
+            res.fold(
+                onSuccess = { _events.tryEmit(SnackbarEvent("Dompet \"${wallet.name}\" dihapus")) },
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus dompet", isError = true)) }
+            )
+        }
+    }
 
-        return DashboardMetrics(
-            initialBalance = initialBalance,
-            totalBalance = initialBalance + totalIncomeAll - totalExpenseAll,
-            monthIncome = monthIncome,
-            monthExpense = monthExpense,
-            monthNetDifference = monthNet,
-            todayIncome = todayIncome,
-            todayExpense = todayExpense,
-            monthTransactionCount = monthTxCount,
-            topExpenseCategoryName = topExpense?.key,
-            topExpenseCategoryAmount = topExpense?.value ?: 0L,
-            savingsRatePercent = savingsRate,
-            monthlySeries = monthlySeries,
-            recentTransactions = transactions.take(5),
-            pendingSyncCount = pendingCount
+    fun createWalletTransfer(
+        fromWallet: Wallet,
+        toWallet: Wallet,
+        amount: Long,
+        dateEpochMillis: Long,
+        note: String?,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            if (isDateLocked(dateEpochMillis)) {
+                val cal = Calendar.getInstance().apply { timeInMillis = dateEpochMillis }
+                val label = Formatters.formatMonthYearId(cal.get(Calendar.MONTH), cal.get(Calendar.YEAR))
+                _events.tryEmit(SnackbarEvent("Periode $label sudah ditutup buku.", isError = true))
+                return@launch
+            }
+            _isBusy.value = true
+            val res = repository.createWalletTransfer(
+                userId = currentUserId,
+                fromWallet = fromWallet,
+                toWallet = toWallet,
+                amount = amount,
+                dateEpochMillis = dateEpochMillis,
+                note = note
+            )
+            _isBusy.value = false
+            res.fold(
+                onSuccess = {
+                    _events.tryEmit(
+                        SnackbarEvent(
+                            "Transfer ${Formatters.formatRupiah(amount)} dari ${fromWallet.name} ke ${toWallet.name} dicatat"
+                        )
+                    )
+                    onSuccess()
+                },
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal mencatat transfer", isError = true)) }
+            )
+        }
+    }
+
+    fun deleteWalletTransfer(transfer: WalletTransfer) {
+        viewModelScope.launch {
+            if (isDateLocked(transfer.dateEpochMillis)) {
+                _events.tryEmit(SnackbarEvent("Transfer berada di periode bulan yang sudah ditutup buku.", isError = true))
+                return@launch
+            }
+            _isBusy.value = true
+            val res = repository.deleteWalletTransfer(currentUserId, transfer.id)
+            _isBusy.value = false
+            res.fold(
+                onSuccess = { _events.tryEmit(SnackbarEvent("Riwayat transfer dihapus")) },
+                onFailure = { err -> _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal menghapus transfer", isError = true)) }
+            )
+        }
+    }
+
+    // --- Tutup Buku Bulanan ---
+    fun setMonthlyClosureLock(
+        year: Int,
+        monthZeroBased: Int,
+        locked: Boolean,
+        note: String?
+    ) {
+        viewModelScope.launch {
+            val txs = (transactionsState.value as? UiState.Success)?.data ?: emptyList()
+            val profile = (userProfileState.value as? UiState.Success)?.data
+            val summary = FinanceComputations.computeMonthBookSummary(
+                transactions = txs,
+                initialBalance = profile?.initialBalance ?: 0L,
+                year = year,
+                monthZeroBased = monthZeroBased
+            )
+            _isBusy.value = true
+            val res = repository.setMonthlyClosureLock(
+                userId = currentUserId,
+                monthKey = summary.monthKey,
+                periodLabel = summary.periodLabel,
+                locked = locked,
+                totalIncomeSnapshot = summary.totalIncome,
+                totalExpenseSnapshot = summary.totalExpense,
+                endingBalanceSnapshot = summary.endingBalance,
+                closedByName = profile?.displayName?.ifBlank { initialDisplayName } ?: initialDisplayName,
+                note = note
+            )
+            _isBusy.value = false
+            res.fold(
+                onSuccess = {
+                    val actionMsg = if (locked) {
+                        "Buku periode ${summary.periodLabel} berhasil ditutup & dikunci."
+                    } else {
+                        "Kunci periode ${summary.periodLabel} dibuka kembali dengan otorisasi."
+                    }
+                    _events.tryEmit(SnackbarEvent(actionMsg))
+                },
+                onFailure = { err ->
+                    _events.tryEmit(SnackbarEvent(err.localizedMessage ?: "Gagal memperbarui status tutup buku", isError = true))
+                }
+            )
+        }
+    }
+
+    // --- AI Financial Assistant & Smart Capture ---
+    fun askAiAssistant(question: String) {
+        val trimmed = question.trim()
+        if (trimmed.isEmpty() || _aiIsResponding.value) return
+
+        val userTurn = AiChatTurn(
+            id = UUID.randomUUID().toString(),
+            isUser = true,
+            text = trimmed
         )
-    }
+        val historySnapshot = _aiChatMessages.value
+        _aiChatMessages.update { it + userTurn }
+        _aiIsResponding.value = true
+        _aiStreamingReply.value = ""
 
-    private fun applyFilters(
-        all: List<FinancialTransaction>,
-        filter: TransactionFilterState
-    ): List<FinancialTransaction> {
-        val q = filter.searchQuery.trim().lowercase()
-        val cal = Calendar.getInstance()
-
-        val filtered = all.filter { tx ->
-            val matchesQuery = q.isEmpty() ||
-                tx.description.lowercase().contains(q) ||
-                tx.categoryName.lowercase().contains(q) ||
-                tx.paymentMethod.lowercase().contains(q) ||
-                (tx.notes?.lowercase()?.contains(q) == true)
-
-            val matchesType = when (filter.typeFilter) {
-                TransactionTypeFilter.ALL -> true
-                TransactionTypeFilter.INCOME -> tx.transactionType == TransactionType.INCOME
-                TransactionTypeFilter.EXPENSE -> tx.transactionType == TransactionType.EXPENSE
-            }
-
-            val matchesCategory = filter.categoryId == null || tx.categoryId == filter.categoryId
-
-            val matchesDate = if (filter.specificDateMillis != null) {
-                val start = Formatters.startOfDayMillis(filter.specificDateMillis)
-                val end = Formatters.endOfDayMillis(filter.specificDateMillis)
-                tx.dateEpochMillis in start..end
-            } else {
-                true
-            }
-
-            val matchesMonthYear = if (filter.filterMonthZeroBased != null || filter.filterYear != null) {
-                cal.timeInMillis = tx.dateEpochMillis
-                val mOk = filter.filterMonthZeroBased == null || cal.get(Calendar.MONTH) == filter.filterMonthZeroBased
-                val yOk = filter.filterYear == null || cal.get(Calendar.YEAR) == filter.filterYear
-                mOk && yOk
-            } else {
-                true
-            }
-
-            matchesQuery && matchesType && matchesCategory && matchesDate && matchesMonthYear
-        }
-
-        return when (filter.sortOrder) {
-            TransactionSortOrder.NEWEST -> filtered.sortedByDescending { it.dateEpochMillis }
-            TransactionSortOrder.OLDEST -> filtered.sortedBy { it.dateEpochMillis }
-            TransactionSortOrder.HIGHEST -> filtered.sortedByDescending { it.amount }
-            TransactionSortOrder.LOWEST -> filtered.sortedBy { it.amount }
-        }
-    }
-
-    internal fun computeIncomeAllocationMap(
-        transactions: List<FinancialTransaction>
-    ): Map<String, Long> {
-        val map = linkedMapOf<String, Long>()
-        for (tx in transactions) {
-            if (tx.transactionType == TransactionType.EXPENSE) {
-                val srcId = tx.sourceIncomeId?.trim()
-                if (!srcId.isNullOrEmpty()) {
-                    map[srcId] = (map[srcId] ?: 0L) + tx.amount
+        viewModelScope.launch {
+            try {
+                val snapshot = aiFinancialSnapshot.value
+                var latestText = ""
+                aiService.streamAssistantReply(
+                    question = trimmed,
+                    history = historySnapshot,
+                    snapshot = snapshot
+                ).collect { accumulated ->
+                    latestText = accumulated
+                    _aiStreamingReply.value = accumulated
                 }
+
+                if (latestText.isNotBlank()) {
+                    _aiChatMessages.update {
+                        it + AiChatTurn(
+                            id = UUID.randomUUID().toString(),
+                            isUser = false,
+                            text = latestText
+                        )
+                    }
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI assistant timed out", e)
+                _aiChatMessages.update {
+                    it + AiChatTurn(
+                        id = UUID.randomUUID().toString(),
+                        isUser = false,
+                        text = "Permintaan AI melebihi batas waktu. Periksa koneksi internet dan coba lagi.",
+                        isError = true
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI assistant request failed", e)
+                _aiChatMessages.update {
+                    it + AiChatTurn(
+                        id = UUID.randomUUID().toString(),
+                        isUser = false,
+                        text = e.localizedMessage ?: "Asisten AI gagal memproses pertanyaan.",
+                        isError = true
+                    )
+                }
+            } finally {
+                _aiStreamingReply.value = null
+                _aiIsResponding.value = false
             }
         }
-        return map
     }
 
-    internal fun computeIncomeFundStatuses(
-        transactions: List<FinancialTransaction>,
-        allocationMap: Map<String, Long> = computeIncomeAllocationMap(transactions)
-    ): List<IncomeFundStatus> {
-        return transactions
-            .filter { it.transactionType == TransactionType.INCOME }
-            .sortedByDescending { it.dateEpochMillis }
-            .map { incomeTx ->
-                val used = allocationMap[incomeTx.id] ?: 0L
-                IncomeFundStatus(
-                    incomeTransaction = incomeTx,
-                    allocatedUsed = used,
-                    remainingAmount = (incomeTx.amount - used).coerceAtLeast(0L)
+    fun clearAiChat() {
+        _aiChatMessages.value = emptyList()
+        _aiStreamingReply.value = null
+    }
+
+    fun clearAiParseError() {
+        _aiParseError.value = null
+    }
+
+    fun dismissAiDraft() {
+        _aiPendingDraft.value = null
+        activeBotCommandId = null
+    }
+
+    fun clearBotCommandReply() {
+        _botCommandReply.value = null
+    }
+
+    fun buildWhatsappStatusReport(onlyAlertsIfAny: Boolean = false): String {
+        val snapshot = aiFinancialSnapshot.value
+        val alerts = smartAlerts.value
+        return if (onlyAlertsIfAny) {
+            WhatsAppBotHelper.buildAlertsMessage(snapshot, alerts)
+        } else {
+            WhatsAppBotHelper.buildFullWhatsappStatusMessage(snapshot, alerts)
+        }
+    }
+
+    fun handleWhatsappOrBotCommand(rawText: String, source: AiInputSource) {
+        val clean = rawText.trim()
+        if (clean.isEmpty()) {
+            _aiParseError.value = "Masukkan perintah Bot WhatsApp atau pesan transaksi terlebih dahulu."
+            return
+        }
+        _aiParseError.value = null
+        when (val cmd = WhatsAppBotHelper.parseCommand(clean)) {
+            is WhatsAppBotCommand.RecordTransaction -> {
+                _botCommandReply.value = null
+                if (cmd.transactionText.isBlank()) {
+                    _aiParseError.value = "Tambahkan keterangan dan nominal setelah perintah /catat, misalnya: /catat Makan siang 35rb QRIS."
+                    return
+                }
+                parseTextInputWithAi(cmd.transactionText, source)
+            }
+            else -> {
+                val reply = WhatsAppBotHelper.buildCommandReply(
+                    command = cmd,
+                    snapshot = aiFinancialSnapshot.value,
+                    alerts = smartAlerts.value
                 )
+                _botCommandReply.value = reply
+                val cmdId = activeBotCommandId
+                if (!cmdId.isNullOrBlank()) {
+                    activeBotCommandId = null
+                    val profile = (userProfileState.value as? UiState.Success)?.data
+                    viewModelScope.launch {
+                        repository.markBotCommandDone(profile, cmdId)
+                        _pendingBotCommands.update { list -> list.filterNot { it.id == cmdId } }
+                    }
+                }
             }
+        }
     }
 
-    private fun buildReportData(
-        all: List<FinancialTransaction>,
-        categories: List<TransactionCategory>,
-        initialBalance: Long,
-        period: ReportPeriod,
-        anchorMillis: Long
-    ): ReportData {
-        val (startMillis, endMillis, periodTitle) = periodBounds(period, anchorMillis)
-
-        // Previous period bounds for smart category comparison insight
-        val prevCal = Calendar.getInstance().apply { timeInMillis = anchorMillis }
-        when (period) {
-            ReportPeriod.DAILY -> prevCal.add(Calendar.DAY_OF_YEAR, -1)
-            ReportPeriod.WEEKLY -> prevCal.add(Calendar.WEEK_OF_YEAR, -1)
-            ReportPeriod.MONTHLY -> prevCal.add(Calendar.MONTH, -1)
-            ReportPeriod.YEARLY -> prevCal.add(Calendar.YEAR, -1)
+    fun pullPendingBotCommandsFromSheet() {
+        if (_aiParseBusy.value) return
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        _aiParseBusy.value = true
+        _aiParseError.value = null
+        viewModelScope.launch {
+            val res = repository.fetchPendingBotCommands(profile)
+            _aiParseBusy.value = false
+            res.fold(
+                onSuccess = { list ->
+                    _pendingBotCommands.value = list
+                    val msg = if (list.isEmpty()) {
+                        "Tidak ada antrean perintah Bot WA baru di Spreadsheet."
+                    } else {
+                        "Ditemukan ${list.size} perintah Bot WA menunggu konfirmasi."
+                    }
+                    _events.tryEmit(SnackbarEvent(msg))
+                },
+                onFailure = { err ->
+                    _aiParseError.value = err.localizedMessage ?: "Gagal mengambil antrean Bot WA."
+                    _events.tryEmit(SnackbarEvent(_aiParseError.value.orEmpty(), isError = true))
+                }
+            )
         }
-        val (prevStartMillis, prevEndMillis, _) = periodBounds(period, prevCal.timeInMillis)
-
-        val periodTxs = all.filter { it.dateEpochMillis in startMillis..endMillis }
-            .sortedByDescending { it.dateEpochMillis }
-        val prevPeriodTxs = all.filter { it.dateEpochMillis in prevStartMillis..prevEndMillis }
-
-        var totalInc = 0L
-        var totalExp = 0L
-        periodTxs.forEach {
-            if (it.transactionType == TransactionType.INCOME) totalInc += it.amount else totalExp += it.amount
-        }
-
-        var prevInc = 0L
-        var prevExp = 0L
-        prevPeriodTxs.forEach {
-            if (it.transactionType == TransactionType.INCOME) prevInc += it.amount else prevExp += it.amount
-        }
-
-        var endingBalance = initialBalance
-        all.filter { it.dateEpochMillis <= endMillis }.forEach {
-            if (it.transactionType == TransactionType.INCOME) endingBalance += it.amount else endingBalance -= it.amount
-        }
-
-        val catMap = categories.associateBy { it.id }
-        val incomeBreakdown = buildBreakdown(periodTxs, catMap, TransactionType.INCOME, totalInc)
-        val expenseBreakdown = buildBreakdown(periodTxs, catMap, TransactionType.EXPENSE, totalExp)
-        val chartBars = buildPeriodChartBars(periodTxs, period, startMillis)
-
-        val netDiff = totalInc - totalExp
-        val savingsRatePct = if (totalInc > 0L) {
-            ((netDiff.toDouble() / totalInc.toDouble()) * 100.0).toInt().coerceIn(-999, 100)
-        } else {
-            0
-        }
-
-        val topExp = expenseBreakdown.firstOrNull()
-        val prevTopCatSum = if (topExp != null) {
-            prevPeriodTxs
-                .filter { it.transactionType == TransactionType.EXPENSE && it.categoryName == topExp.categoryName }
-                .sumOf { it.amount }
-        } else {
-            0L
-        }
-        val topCatChangePct = if (topExp != null && prevTopCatSum > 0L) {
-            (((topExp.totalAmount - prevTopCatSum).toDouble() / prevTopCatSum.toDouble()) * 100.0).toInt()
-        } else {
-            null
-        }
-
-        return ReportData(
-            periodTitle = periodTitle,
-            periodType = period,
-            transactions = periodTxs,
-            totalIncome = totalInc,
-            totalExpense = totalExp,
-            netDifference = netDiff,
-            initialBalance = initialBalance,
-            endingBalance = endingBalance,
-            incomeBreakdown = incomeBreakdown,
-            expenseBreakdown = expenseBreakdown,
-            chartBars = chartBars,
-            previousPeriodIncome = prevInc,
-            previousPeriodExpense = prevExp,
-            savingsRatePercent = savingsRatePct,
-            topCategoryHighlightName = topExp?.categoryName,
-            topCategoryHighlightAmount = topExp?.totalAmount ?: 0L,
-            topCategoryChangePercent = topCatChangePct
-        )
     }
 
-    private fun periodBounds(period: ReportPeriod, anchorMillis: Long): Triple<Long, Long, String> {
-        val cal = Calendar.getInstance().apply { timeInMillis = anchorMillis }
-        return when (period) {
-            ReportPeriod.DAILY -> {
-                Triple(
-                    Formatters.startOfDayMillis(anchorMillis),
-                    Formatters.endOfDayMillis(anchorMillis),
-                    Formatters.formatDateId(anchorMillis)
+    fun processQueuedBotCommand(cmd: BotWaCommandRow) {
+        activeBotCommandId = cmd.id
+        handleWhatsappOrBotCommand(cmd.command, AiInputSource.WHATSAPP)
+    }
+
+    fun dismissQueuedBotCommand(cmd: BotWaCommandRow) {
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        viewModelScope.launch {
+            repository.markBotCommandDone(profile, cmd.id)
+            _pendingBotCommands.update { list -> list.filterNot { it.id == cmd.id } }
+            _events.tryEmit(SnackbarEvent("Perintah Bot WA ditandai selesai."))
+        }
+    }
+
+    fun parseTextInputWithAi(rawText: String, source: AiInputSource) {
+        val clean = rawText.trim()
+        if (clean.isEmpty()) {
+            _aiParseError.value = "Masukkan teks pesan atau ucapan terlebih dahulu."
+            return
+        }
+        if (_aiParseBusy.value) return
+
+        val cats = (categoriesState.value as? UiState.Success)?.data ?: emptyList()
+        val wallets = (walletsState.value as? UiState.Success)?.data ?: emptyList()
+
+        _aiParseBusy.value = true
+        _aiParseError.value = null
+        viewModelScope.launch {
+            try {
+                val draft = aiService.parseTransactionFromText(
+                    rawText = clean,
+                    source = source,
+                    categories = cats,
+                    wallets = wallets
                 )
-            }
-            ReportPeriod.WEEKLY -> {
-                val wCal = Calendar.getInstance().apply {
-                    timeInMillis = anchorMillis
-                    firstDayOfWeek = Calendar.MONDAY
-                    set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
-                }
-                val start = Formatters.startOfDayMillis(wCal.timeInMillis)
-                wCal.add(Calendar.DAY_OF_YEAR, 6)
-                val end = Formatters.endOfDayMillis(wCal.timeInMillis)
-                Triple(start, end, "${Formatters.formatDateId(start)} - ${Formatters.formatDateId(end)}")
-            }
-            ReportPeriod.MONTHLY -> {
-                val m = cal.get(Calendar.MONTH)
-                val y = cal.get(Calendar.YEAR)
-                val mCal = Calendar.getInstance().apply {
-                    clear()
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    set(Calendar.YEAR, y)
-                    set(Calendar.MONTH, m)
-                }
-                val start = Formatters.startOfDayMillis(mCal.timeInMillis)
-                mCal.set(Calendar.DAY_OF_MONTH, mCal.getActualMaximum(Calendar.DAY_OF_MONTH))
-                val end = Formatters.endOfDayMillis(mCal.timeInMillis)
-                Triple(start, end, Formatters.formatMonthYearId(m, y))
-            }
-            ReportPeriod.YEARLY -> {
-                val y = cal.get(Calendar.YEAR)
-                val yCal = Calendar.getInstance().apply {
-                    clear()
-                    set(Calendar.DAY_OF_MONTH, 1)
-                    set(Calendar.YEAR, y)
-                    set(Calendar.MONTH, Calendar.JANUARY)
-                }
-                val start = Formatters.startOfDayMillis(yCal.timeInMillis)
-                yCal.set(Calendar.MONTH, Calendar.DECEMBER)
-                yCal.set(Calendar.DAY_OF_MONTH, 31)
-                val end = Formatters.endOfDayMillis(yCal.timeInMillis)
-                Triple(start, end, "Tahun $y")
+                _aiPendingDraft.value = draft
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI text parsing timed out", e)
+                _aiParseError.value = "Analisis AI melebihi batas waktu. Silakan coba lagi."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI text parsing failed", e)
+                _aiParseError.value = e.localizedMessage ?: "Gagal memproses teks dengan AI."
+            } finally {
+                _aiParseBusy.value = false
             }
         }
     }
 
-    private fun buildPeriodChartBars(
-        periodTxs: List<FinancialTransaction>,
-        period: ReportPeriod,
-        startMillis: Long
-    ): List<ReportBarPoint> {
-        val cal = Calendar.getInstance()
-        return when (period) {
-            ReportPeriod.DAILY -> {
-                val labels = listOf("00-06", "06-12", "12-18", "18-24")
-                val inc = LongArray(4)
-                val exp = LongArray(4)
-                for (tx in periodTxs) {
-                    cal.timeInMillis = tx.dateEpochMillis
-                    val bucket = (cal.get(Calendar.HOUR_OF_DAY) / 6).coerceIn(0, 3)
-                    if (tx.transactionType == TransactionType.INCOME) inc[bucket] += tx.amount else exp[bucket] += tx.amount
-                }
-                List(4) { i -> ReportBarPoint(labels[i], inc[i], exp[i]) }
-            }
-            ReportPeriod.WEEKLY -> {
-                val dayLabels = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
-                val inc = LongArray(7)
-                val exp = LongArray(7)
-                for (tx in periodTxs) {
-                    val idx = Formatters.daysUntil(tx.dateEpochMillis, startMillis).coerceIn(0, 6)
-                    if (tx.transactionType == TransactionType.INCOME) inc[idx] += tx.amount else exp[idx] += tx.amount
-                }
-                List(7) { i -> ReportBarPoint(dayLabels[i], inc[i], exp[i]) }
-            }
-            ReportPeriod.MONTHLY -> {
-                val labels = listOf("1-5", "6-10", "11-15", "16-20", "21-25", "26+")
-                val inc = LongArray(6)
-                val exp = LongArray(6)
-                for (tx in periodTxs) {
-                    cal.timeInMillis = tx.dateEpochMillis
-                    val dom = cal.get(Calendar.DAY_OF_MONTH)
-                    val bucket = ((dom - 1) / 5).coerceIn(0, 5)
-                    if (tx.transactionType == TransactionType.INCOME) inc[bucket] += tx.amount else exp[bucket] += tx.amount
-                }
-                List(6) { i -> ReportBarPoint(labels[i], inc[i], exp[i]) }
-            }
-            ReportPeriod.YEARLY -> {
-                val inc = LongArray(12)
-                val exp = LongArray(12)
-                for (tx in periodTxs) {
-                    cal.timeInMillis = tx.dateEpochMillis
-                    val m = cal.get(Calendar.MONTH).coerceIn(0, 11)
-                    if (tx.transactionType == TransactionType.INCOME) inc[m] += tx.amount else exp[m] += tx.amount
-                }
-                List(12) { m -> ReportBarPoint(Formatters.formatShortMonth(m), inc[m], exp[m]) }
+    fun parseReceiptUriWithAi(context: Context, uri: Uri) {
+        _aiLastReceiptUri.value = uri
+        if (_aiParseBusy.value) return
+        val cats = (categoriesState.value as? UiState.Success)?.data ?: emptyList()
+        val wallets = (walletsState.value as? UiState.Success)?.data ?: emptyList()
+
+        _aiParseBusy.value = true
+        _aiParseError.value = null
+        viewModelScope.launch {
+            try {
+                val bitmap = DanaFlowAiService.decodeAndScaleReceiptBitmap(context, uri)
+                val draft = aiService.parseReceiptImage(
+                    bitmap = bitmap,
+                    categories = cats,
+                    wallets = wallets
+                )
+                _aiPendingDraft.value = draft
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI receipt scan timed out", e)
+                _aiParseError.value = "Pemindaian nota melebihi batas waktu. Pastikan foto jelas dan coba lagi."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI receipt scan failed", e)
+                _aiParseError.value = e.localizedMessage ?: "Gagal membaca foto nota dengan AI."
+            } finally {
+                _aiParseBusy.value = false
             }
         }
     }
 
-    private fun buildBreakdown(
-        txs: List<FinancialTransaction>,
-        categoryMap: Map<String, TransactionCategory>,
+    fun confirmAndSaveAiDraft(
+        dateEpochMillis: Long,
         type: TransactionType,
-        totalOfType: Long
-    ): List<CategoryBreakdown> {
-        val grouped = txs.filter { it.transactionType == type }.groupBy { it.categoryName }
-        return grouped.map { (catName, list) ->
-            val sum = list.sumOf { it.amount }
-            val pct = if (totalOfType > 0L) (sum.toFloat() / totalOfType.toFloat()) else 0f
-            val firstCatId = list.firstOrNull()?.categoryId.orEmpty()
-            val catColorHex = categoryMap[firstCatId]?.colorHex.orEmpty()
-            CategoryBreakdown(
-                categoryName = catName,
-                type = type,
-                totalAmount = sum,
-                count = list.size,
-                percentage = pct,
-                categoryId = firstCatId,
-                colorHex = catColorHex
-            )
-        }.sortedByDescending { it.totalAmount }
+        category: TransactionCategory,
+        description: String,
+        amount: Long,
+        paymentMethod: String,
+        walletId: String?,
+        notes: String?,
+        onSuccess: () -> Unit = {}
+    ) {
+        saveTransaction(
+            existingId = null,
+            dateEpochMillis = dateEpochMillis,
+            type = type,
+            category = category,
+            description = description,
+            amount = amount,
+            paymentMethod = paymentMethod,
+            notes = notes,
+            sourceIncomeId = null,
+            sourceIncomeLabel = null,
+            walletId = walletId,
+            onSuccess = {
+                _aiPendingDraft.value = null
+                val cmdId = activeBotCommandId
+                activeBotCommandId = null
+                if (!cmdId.isNullOrBlank()) {
+                    val profile = (userProfileState.value as? UiState.Success)?.data
+                    viewModelScope.launch {
+                        repository.markBotCommandDone(profile, cmdId)
+                        _pendingBotCommands.update { list -> list.filterNot { it.id == cmdId } }
+                    }
+                }
+                onSuccess()
+            }
+        )
     }
 
     private companion object {

@@ -23,7 +23,7 @@
     },
     "FinancialTransaction": {
       "title": "FinancialTransaction",
-      "description": "An income or expense transaction belonging to a specific user, with optional income fund source link.",
+      "description": "An income or expense transaction belonging to a specific user, with optional income fund source and wallet link.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
@@ -38,6 +38,8 @@
         "notes": { "type": "string", "description": "Optional additional notes." },
         "sourceIncomeId": { "type": "string", "description": "Optional ID of an INCOME transaction funding this expense." },
         "sourceIncomeLabel": { "type": "string", "description": "Optional label of the INCOME fund source." },
+        "walletId": { "type": "string", "description": "Optional ID of the wallet (Cash/Bank/E-Wallet)." },
+        "walletName": { "type": "string", "description": "Optional display name of the wallet." },
         "syncStatus": { "type": "string", "enum": ["SYNCED", "PENDING", "LOCAL_ONLY", "ERROR"], "description": "Google Sheets sync state." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())." }
@@ -173,6 +175,95 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Separate user wallet (Tunai, Rekening Bank, or E-Wallet) for multi-wallet balance tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Wallet display name." },
+        "walletType": { "type": "string", "enum": ["CASH", "BANK", "EWALLET"], "description": "Wallet account type." },
+        "initialBalance": { "type": "integer", "description": "Starting balance in Rupiah (>= 0)." },
+        "iconKey": { "type": "string", "description": "Icon identifier key." },
+        "colorHex": { "type": "string", "description": "Hex accent color." },
+        "defaultWallet": { "type": "boolean", "description": "Whether this is a default seeded wallet." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId",
+        "name",
+        "walletType",
+        "initialBalance",
+        "iconKey",
+        "colorHex",
+        "defaultWallet",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WalletTransfer": {
+      "title": "WalletTransfer",
+      "description": "Internal transfer moving balance between two user wallets without counting as income or expense.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "fromWalletId": { "type": "string", "description": "Source wallet ID." },
+        "fromWalletName": { "type": "string", "description": "Source wallet name snapshot." },
+        "toWalletId": { "type": "string", "description": "Destination wallet ID." },
+        "toWalletName": { "type": "string", "description": "Destination wallet name snapshot." },
+        "amount": { "type": "integer", "description": "Transfer nominal in Rupiah (> 0)." },
+        "dateEpochMillis": { "type": "integer", "description": "Transfer date in epoch milliseconds." },
+        "dateFormatted": { "type": "string", "description": "Formatted date DD/MM/YYYY." },
+        "note": { "type": "string", "description": "Optional transfer note." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId",
+        "fromWalletId",
+        "fromWalletName",
+        "toWalletId",
+        "toWalletName",
+        "amount",
+        "dateEpochMillis",
+        "dateFormatted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MonthlyClosure": {
+      "title": "MonthlyClosure",
+      "description": "Monthly book closing lock (Tutup Buku) preventing unauthorized edits to closed periods.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "monthKey": { "type": "string", "description": "Month key in yyyy-MM format." },
+        "periodLabel": { "type": "string", "description": "Display label e.g. Desember 2026." },
+        "locked": { "type": "boolean", "description": "Whether the month is currently locked." },
+        "totalIncomeSnapshot": { "type": "integer", "description": "Total monthly income snapshot at close." },
+        "totalExpenseSnapshot": { "type": "integer", "description": "Total monthly expense snapshot at close." },
+        "endingBalanceSnapshot": { "type": "integer", "description": "Ending balance snapshot at close." },
+        "closedAtEpochMillis": { "type": "integer", "description": "Timestamp of closing action." },
+        "closedByName": { "type": "string", "description": "Authorizing user name." },
+        "note": { "type": "string", "description": "Optional closing note." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId",
+        "monthKey",
+        "periodLabel",
+        "locked",
+        "totalIncomeSnapshot",
+        "totalExpenseSnapshot",
+        "endingBalanceSnapshot",
+        "closedAtEpochMillis",
+        "closedByName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -199,6 +290,18 @@
     "/users/{userId}/recurring_transactions/{recurringId}": {
       "schema": { "$ref": "#/entities/RecurringTransaction" },
       "description": "User-scoped automated recurring transaction schedules and reminders."
+    },
+    "/users/{userId}/wallets/{walletId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "User-scoped multi-wallets (Cash, Bank Account, E-Wallet)."
+    },
+    "/users/{userId}/wallet_transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/WalletTransfer" },
+      "description": "User-scoped internal wallet transfers."
+    },
+    "/users/{userId}/monthly_closures/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthlyClosure" },
+      "description": "User-scoped monthly closing lock records."
     }
   }
 }

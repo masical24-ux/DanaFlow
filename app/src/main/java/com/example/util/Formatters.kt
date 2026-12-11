@@ -186,4 +186,39 @@ object Formatters {
         val diff = targetStart - todayStart
         return kotlin.math.round(diff.toDouble() / 86_400_000.0).toInt()
     }
+
+    fun monthKey(epochMillis: Long): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = epochMillis }
+        return monthKey(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH))
+    }
+
+    fun monthKey(year: Int, monthZeroBased: Int): String {
+        val m = (monthZeroBased + 1).coerceIn(1, 12)
+        return String.format(Locale.US, "%04d-%02d", year, m)
+    }
+
+    fun monthRangeMillis(year: Int, monthZeroBased: Int): Pair<Long, Long> {
+        val cal = Calendar.getInstance().apply {
+            clear()
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, monthZeroBased)
+        }
+        val start = startOfDayMillis(cal.timeInMillis)
+        cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+        val end = endOfDayMillis(cal.timeInMillis)
+        return start to end
+    }
+
+    fun weekRangeMillis(anchorMillis: Long = System.currentTimeMillis()): Pair<Long, Long> {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = anchorMillis
+            firstDayOfWeek = Calendar.MONDAY
+            set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+        }
+        val start = startOfDayMillis(cal.timeInMillis)
+        cal.add(Calendar.DAY_OF_YEAR, 6)
+        val end = endOfDayMillis(cal.timeInMillis)
+        return start to end
+    }
 }

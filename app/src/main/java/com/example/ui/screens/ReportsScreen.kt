@@ -975,7 +975,7 @@ fun ReportsScreen(
                                     Icon(Icons.Rounded.Autorenew, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Komitmen Terjadwal (${activeRules.size} aktif)",
+                                        text = "Tagihan & Jadwal (${activeRules.size} aktif)",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                     )
                                 }

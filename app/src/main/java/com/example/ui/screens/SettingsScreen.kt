@@ -29,15 +29,20 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,15 +65,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
 import com.example.data.model.UserProfile
 import com.example.data.preferences.ThemeMode
+import com.example.data.preferences.ThemePreferences
 import com.example.ui.components.CategoryVisuals
 import com.example.ui.components.InitialBalanceDialog
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -83,9 +91,15 @@ fun SettingsScreen(
     userPhotoUrl: String?,
     categories: List<TransactionCategory>,
     themeMode: ThemeMode,
+    whatsappNumber: String = "",
+    lowBalanceThreshold: Long = ThemePreferences.DEFAULT_LOW_BALANCE_THRESHOLD,
+    walletCount: Int = 3,
+    lockedMonthCount: Int = 0,
     isBusy: Boolean,
     onUpdateUserProfile: (username: String, displayName: String) -> Unit,
     onUpdateInitialBalance: (Long) -> Unit,
+    onSaveWhatsappNumber: (String) -> Unit = {},
+    onSaveLowBalanceThreshold: (Long) -> Unit = {},
     onSaveSpreadsheetConfig: (urlOrId: String, sheetName: String, appsScriptUrl: String, autoSync: Boolean) -> Unit,
     onTestConnection: (appsScriptUrl: String, urlOrId: String, sheetName: String) -> Unit,
     onPushAllToSheets: () -> Unit,
@@ -96,6 +110,9 @@ fun SettingsScreen(
     onOpenGuide: () -> Unit,
     onOpenSavingsGoals: () -> Unit = {},
     onOpenRecurringTransactions: () -> Unit = {},
+    onOpenAiAssistant: () -> Unit = {},
+    onOpenWallets: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val financeColors = LocalFinanceColors.current
@@ -111,6 +128,12 @@ fun SettingsScreen(
     }
     var autoSyncEnabled by remember(profile?.autoSyncEnabled) {
         mutableStateOf(profile?.autoSyncEnabled ?: true)
+    }
+    var waNumberInput by remember(whatsappNumber) {
+        mutableStateOf(whatsappNumber)
+    }
+    var thresholdDigits by remember(lowBalanceThreshold) {
+        mutableStateOf(lowBalanceThreshold.toString())
     }
 
     var editingCategory by remember { mutableStateOf<TransactionCategory?>(null) }
@@ -146,8 +169,16 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (!userPhotoUrl.isNullOrBlank()) {
+                            val context = LocalContext.current
+                            val avatarRequest = remember(context, userPhotoUrl) {
+                                ImageRequest.Builder(context)
+                                    .data(userPhotoUrl)
+                                    .size(128)
+                                    .crossfade(false)
+                                    .build()
+                            }
                             AsyncImage(
-                                model = userPhotoUrl,
+                                model = avatarRequest,
                                 contentDescription = "Foto Profil",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -305,35 +336,167 @@ fun SettingsScreen(
             }
         }
 
-        // Shortcuts: Target Tabungan & Transaksi Berulang
+        // Shortcuts: Target Tabungan, Transaksi Berulang, Multi-Dompet, Kalender & AI
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onOpenSavingsGoals,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .testTag("settings_savings_goals_button"),
-                    shape = RoundedCornerShape(16.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Target Tabungan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    OutlinedButton(
+                        onClick = onOpenWallets,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("settings_wallets_button"),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Dompet ($walletCount)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenCalendar,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("settings_calendar_button"),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (lockedMonthCount > 0) "Tutup Buku ($lockedMonthCount)" else "Kalender Buku",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                OutlinedButton(
-                    onClick = onOpenRecurringTransactions,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .testTag("settings_recurring_button"),
-                    shape = RoundedCornerShape(16.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Autorenew, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Otomatis", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    OutlinedButton(
+                        onClick = onOpenSavingsGoals,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("settings_savings_goals_button"),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Target Tabungan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenRecurringTransactions,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("settings_recurring_button"),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Icon(Icons.Rounded.Autorenew, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Tagihan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
+        // AI Assistant, WhatsApp & Notifikasi Pintar Settings Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, financeColors.cardBorder.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "WhatsApp AI & Notifikasi Pintar",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = "Nomor WA tujuan & batas saldo menipis",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        TextButton(onClick = onOpenAiAssistant) {
+                            Icon(Icons.Rounded.SmartToy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Buka AI")
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = waNumberInput,
+                        onValueChange = { waNumberInput = it.filter { ch -> ch.isDigit() || ch == '+' }.take(20) },
+                        label = { Text("Nomor WhatsApp Tujuan / Pribadi") },
+                        placeholder = { Text("Contoh: 6281234567890") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_whatsapp_input"),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+
+                    OutlinedTextField(
+                        value = thresholdDigits,
+                        onValueChange = { thresholdDigits = it.filter { ch -> ch.isDigit() }.take(12) },
+                        label = { Text("Batas Peringatan Saldo Menipis (Rp)") },
+                        prefix = { Text("Rp ") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        supportingText = {
+                            val parsed = thresholdDigits.toLongOrNull() ?: 0L
+                            Text("Notifikasi muncul jika saldo total <= ${Formatters.formatRupiah(parsed)}")
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_low_balance_input"),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onSaveWhatsappNumber(waNumberInput) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("Simpan WA", maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            onClick = {
+                                val parsed = thresholdDigits.toLongOrNull() ?: ThemePreferences.DEFAULT_LOW_BALANCE_THRESHOLD
+                                onSaveLowBalanceThreshold(parsed)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("Simpan Batas", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
         }
@@ -697,13 +860,13 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Template Sheets, Apps Script & Panduan",
+                            text = "Panduan Bot WA, Sheets & Apps Script",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                             color = PureWhite
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Salin kode Apps Script, template kolom & cara instalasi",
+                            text = "Cara integrasi Bot WhatsApp, salin Apps Script & template kolom",
                             style = MaterialTheme.typography.bodySmall,
                             color = PureWhite.copy(alpha = 0.85f)
                         )

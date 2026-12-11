@@ -1,5 +1,7 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,12 +68,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.IntentCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ai.configureAppCheck
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
@@ -80,19 +86,24 @@ import com.example.data.preferences.ThemePreferences
 import com.example.data.repository.FinanceRepository
 import com.example.ui.FinanceViewModel
 import com.example.ui.UiState
+import com.example.ui.components.FloatingAiBubbleOverlay
 import com.example.ui.screens.AddEditTransactionScreen
+import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.FinancialCalendarScreen
 import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.RecurringTransactionsScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SavingsGoalsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransactionsScreen
+import com.example.ui.screens.WalletsScreen
 import com.example.ui.theme.DanaFlowTheme
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.PureWhite
 import com.example.util.ReminderNotificationHelper
+import com.example.util.WhatsAppBotHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -102,7 +113,10 @@ private enum class SubScreen {
     NONE,
     GUIDE,
     SAVINGS_GOALS,
-    RECURRING_TRANSACTIONS
+    RECURRING_TRANSACTIONS,
+    AI_ASSISTANT,
+    WALLETS,
+    CALENDAR
 }
 
 private enum class MainTab(
@@ -119,8 +133,31 @@ private enum class MainTab(
 }
 
 class MainActivity : ComponentActivity() {
+    private var sharedWhatsappText by mutableStateOf<String?>(null)
+    private var sharedWhatsappImageUri by mutableStateOf<Uri?>(null)
+    private var pendingDispatchWaAlert by mutableStateOf(false)
+
+    private fun extractSharedText(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        if (intent.type?.startsWith("text/") != true) return null
+        return intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractSharedImageUri(intent: Intent?): Uri? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        if (intent.type?.startsWith("image/") != true) return null
+        return IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Must execute BEFORE setContent, ViewModels, or any Firebase SDK calls
+        configureAppCheck(this, intent)
+        sharedWhatsappText = extractSharedText(intent)
+        sharedWhatsappImageUri = extractSharedImageUri(intent)
+        pendingDispatchWaAlert =
+            intent?.getBooleanExtra(ReminderNotificationHelper.EXTRA_DISPATCH_WA_ALERT, false) == true
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
@@ -133,8 +170,27 @@ class MainActivity : ComponentActivity() {
             }
 
             DanaFlowTheme(darkTheme = isDark) {
-                AppContent(themePrefs = themePrefs, themeMode = themeMode)
+                AppContent(
+                    themePrefs = themePrefs,
+                    themeMode = themeMode,
+                    sharedWhatsappText = sharedWhatsappText,
+                    onConsumeSharedWhatsappText = { sharedWhatsappText = null },
+                    sharedWhatsappImageUri = sharedWhatsappImageUri,
+                    onConsumeSharedWhatsappImageUri = { sharedWhatsappImageUri = null },
+                    pendingDispatchWaAlert = pendingDispatchWaAlert,
+                    onConsumeDispatchWaAlert = { pendingDispatchWaAlert = false }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractSharedText(intent)?.let { sharedWhatsappText = it }
+        extractSharedImageUri(intent)?.let { sharedWhatsappImageUri = it }
+        if (intent.getBooleanExtra(ReminderNotificationHelper.EXTRA_DISPATCH_WA_ALERT, false)) {
+            pendingDispatchWaAlert = true
         }
     }
 }
@@ -143,6 +199,12 @@ class MainActivity : ComponentActivity() {
 private fun AppContent(
     themePrefs: ThemePreferences,
     themeMode: ThemeMode,
+    sharedWhatsappText: String?,
+    onConsumeSharedWhatsappText: () -> Unit,
+    sharedWhatsappImageUri: Uri?,
+    onConsumeSharedWhatsappImageUri: () -> Unit,
+    pendingDispatchWaAlert: Boolean,
+    onConsumeDispatchWaAlert: () -> Unit,
     auth: FirebaseAuth = Firebase.auth
 ) {
     val context = LocalContext.current
@@ -209,6 +271,12 @@ private fun AppContent(
                 viewModel = viewModel,
                 themeMode = themeMode,
                 userPhotoUrl = user.photoUrl?.toString(),
+                sharedWhatsappText = sharedWhatsappText,
+                onConsumeSharedWhatsappText = onConsumeSharedWhatsappText,
+                sharedWhatsappImageUri = sharedWhatsappImageUri,
+                onConsumeSharedWhatsappImageUri = onConsumeSharedWhatsappImageUri,
+                pendingDispatchWaAlert = pendingDispatchWaAlert,
+                onConsumeDispatchWaAlert = onConsumeDispatchWaAlert,
                 onSignOut = {
                     signOut(credentialManager = credentialManager, scope = scope)
                 }
@@ -222,6 +290,12 @@ private fun DanaFlowShell(
     viewModel: FinanceViewModel,
     themeMode: ThemeMode,
     userPhotoUrl: String?,
+    sharedWhatsappText: String?,
+    onConsumeSharedWhatsappText: () -> Unit,
+    sharedWhatsappImageUri: Uri?,
+    onConsumeSharedWhatsappImageUri: () -> Unit,
+    pendingDispatchWaAlert: Boolean,
+    onConsumeDispatchWaAlert: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -230,6 +304,7 @@ private fun DanaFlowShell(
     var lastSnackbarError by remember { mutableStateOf(false) }
 
     val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
+    val transactionsState by viewModel.transactionsState.collectAsStateWithLifecycle()
     val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
     val savingsGoalsState by viewModel.savingsGoalsState.collectAsStateWithLifecycle()
     val savingsEntriesState by viewModel.savingsEntriesState.collectAsStateWithLifecycle()
@@ -237,18 +312,71 @@ private fun DanaFlowShell(
     val dueReminders by viewModel.dueRecurringReminders.collectAsStateWithLifecycle()
     val incomeAllocationMap by viewModel.incomeAllocationMap.collectAsStateWithLifecycle()
     val incomeFundStatuses by viewModel.incomeFundStatuses.collectAsStateWithLifecycle()
+    val walletsState by viewModel.walletsState.collectAsStateWithLifecycle()
+    val walletStatuses by viewModel.walletStatuses.collectAsStateWithLifecycle()
+    val walletTransfersState by viewModel.walletTransfersState.collectAsStateWithLifecycle()
+    val monthlyClosuresState by viewModel.monthlyClosuresState.collectAsStateWithLifecycle()
+    val lockedMonthKeys by viewModel.lockedMonthKeys.collectAsStateWithLifecycle()
+    val smartAlerts by viewModel.smartAlerts.collectAsStateWithLifecycle()
+    val whatsappNumber by viewModel.whatsappNumber.collectAsStateWithLifecycle()
+    val lowBalanceThreshold by viewModel.lowBalanceThreshold.collectAsStateWithLifecycle()
+    val aiFinancialSnapshot by viewModel.aiFinancialSnapshot.collectAsStateWithLifecycle()
+    val aiChatMessages by viewModel.aiChatMessages.collectAsStateWithLifecycle()
+    val aiStreamingReply by viewModel.aiStreamingReply.collectAsStateWithLifecycle()
+    val aiIsResponding by viewModel.aiIsResponding.collectAsStateWithLifecycle()
+    val aiParseBusy by viewModel.aiParseBusy.collectAsStateWithLifecycle()
+    val aiParseError by viewModel.aiParseError.collectAsStateWithLifecycle()
+    val aiPendingDraft by viewModel.aiPendingDraft.collectAsStateWithLifecycle()
+    val aiLastReceiptUri by viewModel.aiLastReceiptUri.collectAsStateWithLifecycle()
+    val pendingBotCommands by viewModel.pendingBotCommands.collectAsStateWithLifecycle()
+    val botCommandReply by viewModel.botCommandReply.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
+    val allTransactions = (transactionsState as? UiState.Success)?.data ?: emptyList()
     val categories = (categoriesState as? UiState.Success)?.data ?: emptyList()
     val savingsGoals = (savingsGoalsState as? UiState.Success)?.data ?: emptyList()
     val savingsEntries = (savingsEntriesState as? UiState.Success)?.data ?: emptyList()
     val recurringRules = (recurringState as? UiState.Success)?.data ?: emptyList()
+    val wallets = (walletsState as? UiState.Success)?.data ?: emptyList()
+    val transfers = (walletTransfersState as? UiState.Success)?.data ?: emptyList()
+    val monthlyClosures = (monthlyClosuresState as? UiState.Success)?.data ?: emptyList()
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
     var editingTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
     var activeSubScreen by rememberSaveable { mutableStateOf(SubScreen.NONE) }
+    var aiInitialTab by rememberSaveable { mutableIntStateOf(0) }
+    var addTxDateOverrideMillis by rememberSaveable { mutableStateOf<Long?>(null) }
     val saveableStateHolder = rememberSaveableStateHolder()
+
+    LaunchedEffect(sharedWhatsappText) {
+        if (!sharedWhatsappText.isNullOrBlank()) {
+            aiInitialTab = 1
+            activeSubScreen = SubScreen.AI_ASSISTANT
+        }
+    }
+
+    LaunchedEffect(sharedWhatsappImageUri) {
+        val uri = sharedWhatsappImageUri
+        if (uri != null) {
+            aiInitialTab = 2
+            activeSubScreen = SubScreen.AI_ASSISTANT
+            viewModel.parseReceiptUriWithAi(context, uri)
+            onConsumeSharedWhatsappImageUri()
+        }
+    }
+
+    LaunchedEffect(pendingDispatchWaAlert) {
+        if (pendingDispatchWaAlert) {
+            WhatsAppBotHelper.sendToWhatsApp(
+                context = context,
+                message = viewModel.buildWhatsappStatusReport(),
+                whatsappNumber = whatsappNumber,
+                onNotify = viewModel::showMessage
+            )
+            onConsumeDispatchWaAlert()
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -271,8 +399,17 @@ private fun DanaFlowShell(
         }
     }
 
+    LaunchedEffect(viewModel, context) {
+        viewModel.lowBalanceSignals.collect { (currentBal, threshold) ->
+            ReminderNotificationHelper.notifyLowBalance(context, currentBal, threshold)
+        }
+    }
+
     if (currentTab != MainTab.DASHBOARD && editingTransaction == null && activeSubScreen == SubScreen.NONE) {
-        BackHandler { currentTab = MainTab.DASHBOARD }
+        BackHandler {
+            addTxDateOverrideMillis = null
+            currentTab = MainTab.DASHBOARD
+        }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -302,7 +439,10 @@ private fun DanaFlowShell(
                             val isAdd = tab == MainTab.ADD
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = {
+                                    if (tab != MainTab.ADD) addTxDateOverrideMillis = null
+                                    currentTab = tab
+                                },
                                 modifier = Modifier.testTag(tab.testTag),
                                 icon = {
                                     if (isAdd) {
@@ -363,7 +503,10 @@ private fun DanaFlowShell(
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = {
+                                    if (tab != MainTab.ADD) addTxDateOverrideMillis = null
+                                    currentTab = tab
+                                },
                                 modifier = Modifier.testTag(tab.testTag),
                                 icon = {
                                     Icon(
@@ -426,13 +569,124 @@ private fun DanaFlowShell(
                                     onDeleteRule = viewModel::deleteRecurringTransaction
                                 )
                             }
+                            activeSubScreen == SubScreen.AI_ASSISTANT -> {
+                                AiAssistantScreen(
+                                    snapshot = aiFinancialSnapshot,
+                                    alerts = smartAlerts,
+                                    chatMessages = aiChatMessages,
+                                    streamingReply = aiStreamingReply,
+                                    isResponding = aiIsResponding,
+                                    parseBusy = aiParseBusy,
+                                    parseError = aiParseError,
+                                    pendingDraft = aiPendingDraft,
+                                    lastReceiptUri = aiLastReceiptUri,
+                                    pendingBotCommands = pendingBotCommands,
+                                    botCommandReply = botCommandReply,
+                                    categories = categories,
+                                    wallets = wallets,
+                                    whatsappNumber = whatsappNumber,
+                                    prefillSmartInput = sharedWhatsappText,
+                                    initialModeTab = aiInitialTab,
+                                    isDateLocked = viewModel::isDateLocked,
+                                    onConsumePrefillSmartInput = onConsumeSharedWhatsappText,
+                                    onAskQuestion = viewModel::askAiAssistant,
+                                    onClearChat = viewModel::clearAiChat,
+                                    onProcessWhatsappOrBotCommand = viewModel::handleWhatsappOrBotCommand,
+                                    onPullBotWaQueue = viewModel::pullPendingBotCommandsFromSheet,
+                                    onProcessQueuedBotCommand = viewModel::processQueuedBotCommand,
+                                    onDismissQueuedBotCommand = viewModel::dismissQueuedBotCommand,
+                                    onClearBotCommandReply = viewModel::clearBotCommandReply,
+                                    onParseReceiptUri = viewModel::parseReceiptUriWithAi,
+                                    onClearParseError = viewModel::clearAiParseError,
+                                    onDismissDraft = viewModel::dismissAiDraft,
+                                    onCheckDuplicates = { dateMs, type, amount, catId, desc ->
+                                        viewModel.findPotentialDuplicates(
+                                            dateEpochMillis = dateMs,
+                                            type = type,
+                                            amount = amount,
+                                            categoryId = catId,
+                                            description = desc
+                                        )
+                                    },
+                                    onConfirmSaveDraft = { dateMs, type, cat, desc, amt, method, walletId, notes ->
+                                        viewModel.confirmAndSaveAiDraft(
+                                            dateEpochMillis = dateMs,
+                                            type = type,
+                                            category = cat,
+                                            description = desc,
+                                            amount = amt,
+                                            paymentMethod = method,
+                                            walletId = walletId,
+                                            notes = notes
+                                        )
+                                    },
+                                    onNotify = { msg, err -> viewModel.showMessage(msg, err) },
+                                    onOpenGuide = { activeSubScreen = SubScreen.GUIDE },
+                                    onBack = { activeSubScreen = SubScreen.NONE }
+                                )
+                            }
+                            activeSubScreen == SubScreen.WALLETS -> {
+                                WalletsScreen(
+                                    walletStatuses = walletStatuses,
+                                    transfers = transfers,
+                                    isBusy = isBusy,
+                                    isDateLocked = viewModel::isDateLocked,
+                                    onSaveWallet = viewModel::saveWallet,
+                                    onDeleteWallet = viewModel::deleteWallet,
+                                    onCreateTransfer = { from, to, amount, dateMs, note ->
+                                        viewModel.createWalletTransfer(
+                                            fromWallet = from,
+                                            toWallet = to,
+                                            amount = amount,
+                                            dateEpochMillis = dateMs,
+                                            note = note
+                                        )
+                                    },
+                                    onDeleteTransfer = viewModel::deleteWalletTransfer,
+                                    onBack = { activeSubScreen = SubScreen.NONE }
+                                )
+                            }
+                            activeSubScreen == SubScreen.CALENDAR -> {
+                                FinancialCalendarScreen(
+                                    transactions = allTransactions,
+                                    transfers = transfers,
+                                    categories = categories,
+                                    monthlyClosures = monthlyClosures,
+                                    initialBalance = profile?.initialBalance ?: 0L,
+                                    incomeAllocationMap = incomeAllocationMap,
+                                    isBusy = isBusy,
+                                    onEditTransaction = { tx ->
+                                        activeSubScreen = SubScreen.NONE
+                                        editingTransaction = tx
+                                    },
+                                    onAddTransactionForDate = { dateMs ->
+                                        addTxDateOverrideMillis = dateMs
+                                        activeSubScreen = SubScreen.NONE
+                                        currentTab = MainTab.ADD
+                                    },
+                                    onSetMonthLock = viewModel::setMonthlyClosureLock,
+                                    onBack = { activeSubScreen = SubScreen.NONE }
+                                )
+                            }
                             editingTransaction != null -> {
                                 AddEditTransactionScreen(
                                     editingTransaction = editingTransaction,
                                     categories = categories,
                                     incomeFundStatuses = incomeFundStatuses,
+                                    walletStatuses = walletStatuses,
+                                    isDateLocked = viewModel::isDateLocked,
+                                    onCheckDuplicates = { dateMs, type, amount, catId, desc, ignoreId ->
+                                        viewModel.findPotentialDuplicates(
+                                            dateEpochMillis = dateMs,
+                                            type = type,
+                                            amount = amount,
+                                            categoryId = catId,
+                                            description = desc,
+                                            ignoreTransactionId = ignoreId
+                                        )
+                                    },
                                     isBusy = isBusy,
-                                    onSave = { id, dateMs, type, cat, desc, amt, method, notes, srcId, srcLabel ->
+                                    onSave = { id, dateMs, type, cat, desc, amt, method, notes, srcId, srcLabel, walletId ->
                                         viewModel.saveTransaction(
                                             existingId = id,
                                             dateEpochMillis = dateMs,
@@ -444,6 +698,7 @@ private fun DanaFlowShell(
                                             notes = notes,
                                             sourceIncomeId = srcId,
                                             sourceIncomeLabel = srcLabel,
+                                            walletId = walletId,
                                             onSuccess = { editingTransaction = null }
                                         )
                                     },
@@ -461,6 +716,11 @@ private fun DanaFlowShell(
                                             iconKey = if (type == TransactionType.INCOME) "attach_money" else "shopping_bag",
                                             colorHex = if (type == TransactionType.INCOME) "#059669" else "#DC2626"
                                         )
+                                    },
+                                    onOpenAiSmartCapture = { tabIdx ->
+                                        editingTransaction = null
+                                        aiInitialTab = tabIdx
+                                        activeSubScreen = SubScreen.AI_ASSISTANT
                                     }
                                 )
                             }
@@ -476,17 +736,32 @@ private fun DanaFlowShell(
                                             savingsGoals = savingsGoals,
                                             recurringRules = recurringRules,
                                             dueReminders = dueReminders,
+                                            walletStatuses = walletStatuses,
+                                            smartAlerts = smartAlerts,
+                                            lockedMonthCount = lockedMonthKeys.size,
                                             userPhotoUrl = userPhotoUrl,
                                             isBusy = isBusy,
-                                            onAddTransaction = { currentTab = MainTab.ADD },
+                                            onAddTransaction = {
+                                                addTxDateOverrideMillis = null
+                                                currentTab = MainTab.ADD
+                                            },
                                             onEditTransaction = { tx -> editingTransaction = tx },
                                             onSeeAllTransactions = { currentTab = MainTab.TRANSACTIONS },
                                             onOpenSheetsSettings = { currentTab = MainTab.SETTINGS },
                                             onQuickSync = { viewModel.pushAllToSheets() },
-                                            onUpdateInitialBalance = viewModel::updateInitialBalance,
                                             onOpenSavingsGoals = { activeSubScreen = SubScreen.SAVINGS_GOALS },
                                             onOpenRecurringTransactions = { activeSubScreen = SubScreen.RECURRING_TRANSACTIONS },
-                                            onExecuteRecurringNow = viewModel::executeRecurringNow
+                                            onExecuteRecurringNow = viewModel::executeRecurringNow,
+                                            onOpenWallets = { activeSubScreen = SubScreen.WALLETS },
+                                            onOpenCalendar = { activeSubScreen = SubScreen.CALENDAR },
+                                            onSendAlertsToWhatsApp = {
+                                                WhatsAppBotHelper.sendToWhatsApp(
+                                                    context = context,
+                                                    message = viewModel.buildWhatsappStatusReport(),
+                                                    whatsappNumber = whatsappNumber,
+                                                    onNotify = viewModel::showMessage
+                                                )
+                                            }
                                         )
                                     }
                                     MainTab.TRANSACTIONS -> {
@@ -511,8 +786,21 @@ private fun DanaFlowShell(
                                         editingTransaction = null,
                                         categories = categories,
                                         incomeFundStatuses = incomeFundStatuses,
+                                        walletStatuses = walletStatuses,
+                                        initialDateOverrideMillis = addTxDateOverrideMillis,
+                                        isDateLocked = viewModel::isDateLocked,
+                                        onCheckDuplicates = { dateMs, type, amount, catId, desc, ignoreId ->
+                                            viewModel.findPotentialDuplicates(
+                                                dateEpochMillis = dateMs,
+                                                type = type,
+                                                amount = amount,
+                                                categoryId = catId,
+                                                description = desc,
+                                                ignoreTransactionId = ignoreId
+                                            )
+                                        },
                                         isBusy = isBusy,
-                                        onSave = { id, dateMs, type, cat, desc, amt, method, notes, srcId, srcLabel ->
+                                        onSave = { id, dateMs, type, cat, desc, amt, method, notes, srcId, srcLabel, walletId ->
                                             viewModel.saveTransaction(
                                                 existingId = id,
                                                 dateEpochMillis = dateMs,
@@ -524,11 +812,18 @@ private fun DanaFlowShell(
                                                 notes = notes,
                                                 sourceIncomeId = srcId,
                                                 sourceIncomeLabel = srcLabel,
-                                                onSuccess = { currentTab = MainTab.DASHBOARD }
+                                                walletId = walletId,
+                                                onSuccess = {
+                                                    addTxDateOverrideMillis = null
+                                                    currentTab = MainTab.DASHBOARD
+                                                }
                                             )
                                         },
                                         onDelete = {},
-                                        onCancel = { currentTab = MainTab.DASHBOARD },
+                                        onCancel = {
+                                            addTxDateOverrideMillis = null
+                                            currentTab = MainTab.DASHBOARD
+                                        },
                                         onCreateCategory = { name, type ->
                                             viewModel.saveCategory(
                                                 categoryId = null,
@@ -537,6 +832,10 @@ private fun DanaFlowShell(
                                                 iconKey = if (type == TransactionType.INCOME) "attach_money" else "shopping_bag",
                                                 colorHex = if (type == TransactionType.INCOME) "#00967D" else "#D94A5A"
                                             )
+                                        },
+                                        onOpenAiSmartCapture = { tabIdx ->
+                                            aiInitialTab = tabIdx
+                                            activeSubScreen = SubScreen.AI_ASSISTANT
                                         }
                                     )
                                     MainTab.REPORTS -> {
@@ -568,9 +867,15 @@ private fun DanaFlowShell(
                                         userPhotoUrl = userPhotoUrl,
                                         categories = categories,
                                         themeMode = themeMode,
+                                        whatsappNumber = whatsappNumber,
+                                        lowBalanceThreshold = lowBalanceThreshold,
+                                        walletCount = wallets.size,
+                                        lockedMonthCount = lockedMonthKeys.size,
                                         isBusy = isBusy,
                                         onUpdateUserProfile = viewModel::updateUserProfileInfo,
                                         onUpdateInitialBalance = viewModel::updateInitialBalance,
+                                        onSaveWhatsappNumber = viewModel::setWhatsappNumber,
+                                        onSaveLowBalanceThreshold = viewModel::setLowBalanceThreshold,
                                         onSaveSpreadsheetConfig = viewModel::saveSpreadsheetConfig,
                                         onTestConnection = viewModel::testSpreadsheetConnection,
                                         onPushAllToSheets = viewModel::pushAllToSheets,
@@ -583,6 +888,12 @@ private fun DanaFlowShell(
                                         onOpenGuide = { activeSubScreen = SubScreen.GUIDE },
                                         onOpenSavingsGoals = { activeSubScreen = SubScreen.SAVINGS_GOALS },
                                         onOpenRecurringTransactions = { activeSubScreen = SubScreen.RECURRING_TRANSACTIONS },
+                                        onOpenAiAssistant = {
+                                            aiInitialTab = 0
+                                            activeSubScreen = SubScreen.AI_ASSISTANT
+                                        },
+                                        onOpenWallets = { activeSubScreen = SubScreen.WALLETS },
+                                        onOpenCalendar = { activeSubScreen = SubScreen.CALENDAR },
                                         onSignOut = onSignOut
                                     )
                                 }
@@ -591,6 +902,26 @@ private fun DanaFlowShell(
                     }
                 }
             }
+        }
+
+        if (activeSubScreen == SubScreen.NONE && editingTransaction == null && currentTab != MainTab.ADD) {
+            FloatingAiBubbleOverlay(
+                onOpenAiTab = { tabIdx ->
+                    aiInitialTab = tabIdx
+                    activeSubScreen = SubScreen.AI_ASSISTANT
+                },
+                onShareStatusToWhatsApp = {
+                    WhatsAppBotHelper.sendToWhatsApp(
+                        context = context,
+                        message = viewModel.buildWhatsappStatusReport(),
+                        whatsappNumber = whatsappNumber,
+                        onNotify = viewModel::showMessage
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+            )
         }
     }
 }

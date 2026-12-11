@@ -5,7 +5,9 @@ import com.example.R
 import com.example.data.firebase.OperationType
 import com.example.data.firebase.handleFirestoreError
 import com.example.data.model.DefaultCategories
+import com.example.data.model.DefaultWallets
 import com.example.data.model.FinancialTransaction
+import com.example.data.model.MonthlyClosure
 import com.example.data.model.RecurringFrequency
 import com.example.data.model.RecurringTemplateKind
 import com.example.data.model.RecurringTransaction
@@ -16,6 +18,10 @@ import com.example.data.model.SyncStatus
 import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
 import com.example.data.model.UserProfile
+import com.example.data.model.Wallet
+import com.example.data.model.WalletTransfer
+import com.example.data.model.WalletType
+import com.example.data.sheets.BotWaCommandRow
 import com.example.data.sheets.GoogleSheetsClient
 import com.example.util.Formatters
 import com.google.firebase.Firebase
@@ -229,6 +235,90 @@ class FinanceRepository(
         )
     }
 
+    fun observeWallets(userId: String): Flow<List<Wallet>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Akses dompet pengguna tidak cocok." }
+        val path = "users/$uid/wallets"
+        emitAll(
+            db.collection("users").document(uid).collection("wallets")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        Wallet::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedWith(compareBy({ !it.defaultWallet }, { it.walletType }, { it.name }))
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+                .flowOn(Dispatchers.Default)
+        )
+    }
+
+    fun observeWalletTransfers(userId: String): Flow<List<WalletTransfer>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Akses transfer dompet pengguna tidak cocok." }
+        val path = "users/$uid/wallet_transfers"
+        emitAll(
+            db.collection("users").document(uid).collection("wallet_transfers")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        WalletTransfer::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.dateEpochMillis }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+                .flowOn(Dispatchers.Default)
+        )
+    }
+
+    fun observeMonthlyClosures(userId: String): Flow<List<MonthlyClosure>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Akses tutup buku pengguna tidak cocok." }
+        val path = "users/$uid/monthly_closures"
+        emitAll(
+            db.collection("users").document(uid).collection("monthly_closures")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        MonthlyClosure::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.monthKey }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+                .flowOn(Dispatchers.Default)
+        )
+    }
+
     suspend fun ensureUserInitialized(
         userId: String,
         displayName: String,
@@ -294,6 +384,27 @@ class FinanceRepository(
                 }
                 withTimeout(5000L) { batch.commit().await() }
             }
+
+            val walletsRef = userRef.collection("wallets")
+            val existingWallets = withTimeout(5000L) { walletsRef.limit(1).get().await() }
+            if (existingWallets.isEmpty) {
+                val legacyInitial = (existingProfile.getLong("initialBalance") ?: 0L).coerceAtLeast(0L)
+                val walletBatch = db.batch()
+                DefaultWallets.all.forEach { seed ->
+                    val wRef = walletsRef.document(seed.id)
+                    val wallet = Wallet(
+                        userId = uid,
+                        name = seed.name,
+                        walletType = seed.walletType.name,
+                        initialBalance = if (seed.id == "wallet_cash") legacyInitial else 0L,
+                        iconKey = seed.iconKey,
+                        colorHex = seed.colorHex,
+                        defaultWallet = true
+                    )
+                    walletBatch.set(wRef, wallet.toCreateMap(uid))
+                }
+                withTimeout(5000L) { walletBatch.commit().await() }
+            }
             Result.success(Unit)
         } catch (_: TimeoutCancellationException) {
             Result.success(Unit)
@@ -350,14 +461,40 @@ class FinanceRepository(
             if (initialBalance < 0L || initialBalance > 1_000_000_000_000L) {
                 return Result.failure(IllegalArgumentException("Saldo awal harus antara Rp 0 hingga Rp 1.000.000.000.000."))
             }
-            withTimeout(4000L) {
-                db.collection("users").document(uid).update(
+            val walletsSnap = withTimeout(4000L) {
+                db.collection("users").document(uid).collection("wallets").get().await()
+            }
+            val batch = db.batch()
+            if (!walletsSnap.isEmpty) {
+                val allWallets = walletsSnap.toObjects(Wallet::class.java)
+                val cashWallet = allWallets.firstOrNull { it.id == "wallet_cash" } ?: allWallets.first()
+                val otherInitialSum = allWallets.filter { it.id != cashWallet.id }.sumOf { it.initialBalance }
+                val newCashInitial = (initialBalance - otherInitialSum).coerceAtLeast(0L)
+                val effectiveTotalInitial = otherInitialSum + newCashInitial
+                batch.update(
+                    db.collection("users").document(uid).collection("wallets").document(cashWallet.id),
+                    mapOf(
+                        "initialBalance" to newCashInitial,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.update(
+                    db.collection("users").document(uid),
+                    mapOf(
+                        "initialBalance" to effectiveTotalInitial,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.update(
+                    db.collection("users").document(uid),
                     mapOf(
                         "initialBalance" to initialBalance,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             }
+            withTimeout(4500L) { batch.commit().await() }
             Result.success(Unit)
         } catch (_: TimeoutCancellationException) {
             Result.success(Unit)
@@ -799,6 +936,25 @@ class FinanceRepository(
         }
     }
 
+    suspend fun fetchPendingBotCommands(profile: UserProfile?): Result<List<BotWaCommandRow>> {
+        return sheetsClient.fetchPendingBotCommands(
+            appsScriptUrl = profile?.appsScriptUrl,
+            spreadsheetId = profile?.spreadsheetId
+        )
+    }
+
+    suspend fun markBotCommandDone(profile: UserProfile?, commandId: String): Result<Unit> {
+        val cleanId = commandId.trim()
+        if (cleanId.isEmpty() || profile?.hasAppsScript() != true) {
+            return Result.success(Unit)
+        }
+        return sheetsClient.markBotCommandDone(
+            appsScriptUrl = profile.appsScriptUrl.orEmpty(),
+            spreadsheetId = profile.spreadsheetId,
+            commandId = cleanId
+        )
+    }
+
     suspend fun saveSavingsGoal(
         userId: String,
         goalId: String?,
@@ -1115,5 +1271,221 @@ class FinanceRepository(
             // Best-effort schedule advance
         }
         return saveOutcome
+    }
+
+    suspend fun saveWallet(
+        userId: String,
+        walletId: String?,
+        name: String,
+        walletType: WalletType,
+        initialBalance: Long,
+        iconKey: String,
+        colorHex: String
+    ): Result<Unit> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        if (uid != userId) return Result.failure(IllegalStateException("Sesi pengguna berubah."))
+        val cleanName = name.trim()
+        if (cleanName.isEmpty() || cleanName.length > 60) {
+            return Result.failure(IllegalArgumentException("Nama dompet harus 1–60 karakter."))
+        }
+        if (initialBalance < 0L || initialBalance > 1_000_000_000_000L) {
+            return Result.failure(IllegalArgumentException("Saldo awal dompet tidak valid."))
+        }
+        val colRef = db.collection("users").document(uid).collection("wallets")
+        val cleanId = walletId?.trim()?.takeIf { it.isNotEmpty() }
+        val isEdit = cleanId != null
+        val docRef = if (cleanId != null) colRef.document(cleanId) else colRef.document()
+        val wallet = Wallet(
+            id = docRef.id,
+            userId = uid,
+            name = cleanName,
+            walletType = walletType.name,
+            initialBalance = initialBalance,
+            iconKey = iconKey.ifBlank { walletType.defaultIconKey }.take(40),
+            colorHex = colorHex.ifBlank { walletType.defaultColorHex }.take(20),
+            defaultWallet = false
+        )
+        return try {
+            withTimeout(4000L) {
+                if (isEdit) {
+                    docRef.update(wallet.toUpdateMap()).await()
+                } else {
+                    docRef.set(wallet.toCreateMap(uid)).await()
+                }
+            }
+            syncTotalInitialBalanceFromWallets(uid)
+            Result.success(Unit)
+        } catch (_: TimeoutCancellationException) {
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isEdit) OperationType.UPDATE else OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteWallet(userId: String, walletId: String): Result<Unit> {
+        val docPath = "users/$userId/wallets/$walletId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            withTimeout(4000L) {
+                db.collection("users").document(uid).collection("wallets").document(walletId).delete().await()
+            }
+            syncTotalInitialBalanceFromWallets(uid)
+            Result.success(Unit)
+        } catch (_: TimeoutCancellationException) {
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun syncTotalInitialBalanceFromWallets(uid: String) {
+        try {
+            val snap = withTimeout(3000L) {
+                db.collection("users").document(uid).collection("wallets").get().await()
+            }
+            val totalInit = snap.toObjects(Wallet::class.java).sumOf { it.initialBalance }
+                .coerceIn(0L, 1_000_000_000_000L)
+            withTimeout(3000L) {
+                db.collection("users").document(uid).update(
+                    mapOf(
+                        "initialBalance" to totalInit,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        } catch (_: Exception) {
+            // Best effort sync
+        }
+    }
+
+    suspend fun createWalletTransfer(
+        userId: String,
+        fromWallet: Wallet,
+        toWallet: Wallet,
+        amount: Long,
+        dateEpochMillis: Long,
+        note: String?
+    ): Result<Unit> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        if (uid != userId) return Result.failure(IllegalStateException("Sesi pengguna berubah."))
+        if (fromWallet.id == toWallet.id) {
+            return Result.failure(IllegalArgumentException("Dompet asal dan tujuan tidak boleh sama."))
+        }
+        if (amount <= 0L || amount > 1_000_000_000_000L) {
+            return Result.failure(IllegalArgumentException("Nominal transfer harus lebih dari Rp 0."))
+        }
+        val docRef = db.collection("users").document(uid).collection("wallet_transfers").document()
+        val transfer = WalletTransfer(
+            id = docRef.id,
+            userId = uid,
+            fromWalletId = fromWallet.id,
+            fromWalletName = fromWallet.name.take(60),
+            toWalletId = toWallet.id,
+            toWalletName = toWallet.name.take(60),
+            amount = amount,
+            dateEpochMillis = dateEpochMillis,
+            dateFormatted = Formatters.formatDateId(dateEpochMillis),
+            note = note?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+        )
+        return try {
+            withTimeout(4000L) { docRef.set(transfer.toCreateMap(uid)).await() }
+            Result.success(Unit)
+        } catch (_: TimeoutCancellationException) {
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteWalletTransfer(userId: String, transferId: String): Result<Unit> {
+        val docPath = "users/$userId/wallet_transfers/$transferId"
+        return try {
+            val uid = requireUserId()
+            check(uid == userId)
+            withTimeout(4000L) {
+                db.collection("users").document(uid).collection("wallet_transfers").document(transferId)
+                    .delete().await()
+            }
+            Result.success(Unit)
+        } catch (_: TimeoutCancellationException) {
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setMonthlyClosureLock(
+        userId: String,
+        monthKey: String,
+        periodLabel: String,
+        locked: Boolean,
+        totalIncomeSnapshot: Long,
+        totalExpenseSnapshot: Long,
+        endingBalanceSnapshot: Long,
+        closedByName: String,
+        note: String?
+    ): Result<Unit> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        if (uid != userId) return Result.failure(IllegalStateException("Sesi pengguna berubah."))
+        if (!monthKey.matches(Regex("^[0-9]{4}-[0-9]{2}$"))) {
+            return Result.failure(IllegalArgumentException("Format periode bulan tidak valid."))
+        }
+        val docRef = db.collection("users").document(uid).collection("monthly_closures").document(monthKey)
+        val closure = MonthlyClosure(
+            id = monthKey,
+            userId = uid,
+            monthKey = monthKey,
+            periodLabel = periodLabel,
+            locked = locked,
+            totalIncomeSnapshot = totalIncomeSnapshot,
+            totalExpenseSnapshot = totalExpenseSnapshot,
+            endingBalanceSnapshot = endingBalanceSnapshot,
+            closedAtEpochMillis = System.currentTimeMillis(),
+            closedByName = closedByName.ifBlank { "Pengguna DanaFlow" },
+            note = note?.trim()?.takeIf { it.isNotEmpty() }?.take(300)
+        )
+        return try {
+            val existing = withTimeout(4000L) { docRef.get().await() }
+            withTimeout(4000L) {
+                if (existing.exists()) {
+                    docRef.update(closure.toUpdateMap()).await()
+                } else {
+                    docRef.set(closure.toCreateMap(uid)).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (_: TimeoutCancellationException) {
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
     }
 }

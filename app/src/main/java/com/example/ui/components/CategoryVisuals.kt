@@ -16,6 +16,8 @@ import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Receipt
@@ -23,7 +25,10 @@ import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.SettingsSuggest
 import androidx.compose.material.icons.rounded.ShoppingBag
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -46,6 +51,11 @@ object CategoryVisuals {
         "groups" to Icons.Rounded.Groups,
         "trending_up" to Icons.AutoMirrored.Rounded.TrendingUp,
         "account_balance" to Icons.Rounded.AccountBalance,
+        "account_balance_wallet" to Icons.Rounded.AccountBalanceWallet,
+        "smartphone" to Icons.Rounded.Smartphone,
+        "swap_horiz" to Icons.Rounded.SwapHoriz,
+        "lock" to Icons.Rounded.Lock,
+        "smart_toy" to Icons.Rounded.SmartToy,
         "attach_money" to Icons.Rounded.AttachMoney,
         "savings" to Icons.Rounded.Savings,
         "bolt" to Icons.Rounded.Bolt,

@@ -359,6 +359,137 @@ test("Authenticated owner: recurring_transactions CRUD succeeds and rejects inva
   await assertSucceeds(recRef.delete());
 });
 
+test("Authenticated owner: wallets, wallet_transfers, and monthly_closures CRUD succeed and reject invalid ops", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+  const wCash = aliceDb.collection("users").doc(ALICE_UID).collection("wallets").doc("wallet_cash");
+  const wBank = aliceDb.collection("users").doc(ALICE_UID).collection("wallets").doc("wallet_bank");
+  const transferRef = aliceDb.collection("users").doc(ALICE_UID).collection("wallet_transfers").doc("tr_1");
+  const closureRef = aliceDb.collection("users").doc(ALICE_UID).collection("monthly_closures").doc("2026-12");
+
+  await assertSucceeds(
+    wCash.set({
+      userId: ALICE_UID,
+      name: "Dompet Tunai",
+      walletType: "CASH",
+      initialBalance: 500000,
+      iconKey: "payments",
+      colorHex: "#059669",
+      defaultWallet: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    wBank.set({
+      userId: ALICE_UID,
+      name: "Rekening BCA",
+      walletType: "BANK",
+      initialBalance: 2000000,
+      iconKey: "account_balance",
+      colorHex: "#0284C7",
+      defaultWallet: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    transferRef.set({
+      userId: ALICE_UID,
+      fromWalletId: "wallet_bank",
+      fromWalletName: "Rekening BCA",
+      toWalletId: "wallet_cash",
+      toWalletName: "Dompet Tunai",
+      amount: 300000,
+      dateEpochMillis: 1733900000000,
+      dateFormatted: "11/12/2026",
+      note: "Tarik tunai ATM",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Same wallet transfer must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("wallet_transfers").doc("tr_same").set({
+      userId: ALICE_UID,
+      fromWalletId: "wallet_cash",
+      fromWalletName: "Dompet Tunai",
+      toWalletId: "wallet_cash",
+      toWalletName: "Dompet Tunai",
+      amount: 100000,
+      dateEpochMillis: 1733900000000,
+      dateFormatted: "11/12/2026",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Missing wallet transfer must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("wallet_transfers").doc("tr_missing").set({
+      userId: ALICE_UID,
+      fromWalletId: "wallet_cash",
+      fromWalletName: "Dompet Tunai",
+      toWalletId: "wallet_ghost",
+      toWalletName: "Ghost",
+      amount: 100000,
+      dateEpochMillis: 1733900000000,
+      dateFormatted: "11/12/2026",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Monthly closure lock create and unlock update
+  await assertSucceeds(
+    closureRef.set({
+      userId: ALICE_UID,
+      monthKey: "2026-12",
+      periodLabel: "Desember 2026",
+      locked: true,
+      totalIncomeSnapshot: 5000000,
+      totalExpenseSnapshot: 2000000,
+      endingBalanceSnapshot: 3000000,
+      closedAtEpochMillis: 1733900000000,
+      closedByName: "Ahmad Faisal",
+      note: "Tutup buku Desember",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    closureRef.update({
+      locked: false,
+      note: "Dibuka kembali untuk koreksi",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Mismatched monthKey format must fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("monthly_closures").doc("bad_key").set({
+      userId: ALICE_UID,
+      monthKey: "bad_key",
+      periodLabel: "Invalid",
+      locked: true,
+      totalIncomeSnapshot: 0,
+      totalExpenseSnapshot: 0,
+      endingBalanceSnapshot: 0,
+      closedAtEpochMillis: 1733900000000,
+      closedByName: "Alice",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("wallets").get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("wallet_transfers").get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("monthly_closures").get());
+});
+
 test("Cross-user isolation: Alice cannot read, list, create, update, or delete Bob's data", async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
@@ -415,6 +546,30 @@ test("Cross-user isolation: Alice cannot read, list, create, update, or delete B
       createdAt: ts,
       updatedAt: ts,
     });
+    await db.collection("users").doc(BOB_UID).collection("wallets").doc("bob_wallet").set({
+      userId: BOB_UID,
+      name: "Bob Cash",
+      walletType: "CASH",
+      initialBalance: 100000,
+      iconKey: "payments",
+      colorHex: "#059669",
+      defaultWallet: true,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(BOB_UID).collection("monthly_closures").doc("2026-11").set({
+      userId: BOB_UID,
+      monthKey: "2026-11",
+      periodLabel: "November 2026",
+      locked: true,
+      totalIncomeSnapshot: 10000000,
+      totalExpenseSnapshot: 2000000,
+      endingBalanceSnapshot: 8000000,
+      closedAtEpochMillis: 1733040000000,
+      closedByName: "Bob",
+      createdAt: ts,
+      updatedAt: ts,
+    });
   });
 
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
@@ -423,6 +578,9 @@ test("Cross-user isolation: Alice cannot read, list, create, update, or delete B
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("savings_goals").get());
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("savings_entries").get());
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("recurring_transactions").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("wallets").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("wallet_transfers").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("monthly_closures").get());
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("transactions").doc("bob_tx").get());
   await assertFails(
     aliceDb.collection("users").doc(BOB_UID).collection("transactions").doc("bob_tx").update({
@@ -438,5 +596,11 @@ test("Cross-user isolation: Alice cannot read, list, create, update, or delete B
   );
   await assertFails(
     aliceDb.collection("users").doc(BOB_UID).collection("recurring_transactions").doc("bob_rec").delete()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).collection("wallets").doc("bob_wallet").delete()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).collection("monthly_closures").doc("2026-11").delete()
   );
 });

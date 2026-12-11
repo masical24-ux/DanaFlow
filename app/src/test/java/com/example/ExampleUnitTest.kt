@@ -4,11 +4,18 @@ import com.example.data.model.FinancialTransaction
 import com.example.data.model.RecurringFrequency
 import com.example.data.model.SavingsGoal
 import com.example.data.model.TransactionType
+import com.example.data.model.Wallet
+import com.example.data.model.WalletTransfer
+import com.example.data.model.WalletType
 import com.example.data.sheets.GoogleSheetsClient
 import com.example.export.ReportData
 import com.example.export.ReportExporter
 import com.example.export.ReportPeriod
+import com.example.ui.FinanceComputations
+import com.example.util.DuplicateTransactionDetector
 import com.example.util.Formatters
+import com.example.util.WhatsAppBotCommand
+import com.example.util.WhatsAppBotHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -77,6 +84,19 @@ class ExampleUnitTest {
         assertEquals(7, Formatters.daysUntil(nextWeekly, base))
         assertEquals(0, Formatters.daysUntil(base, base))
         assertEquals(-1, Formatters.daysUntil(base, nextDaily))
+    }
+
+    @Test
+    fun formatters_monthKey_and_weekRangeMillis_workAccurately() {
+        assertEquals("2026-02", Formatters.monthKey(2026, Calendar.FEBRUARY))
+        val anchor = Calendar.getInstance().apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 10, 14, 0, 0) // Thursday
+        }.timeInMillis
+        val (weekStart, weekEnd) = Formatters.weekRangeMillis(anchor)
+        assertEquals("07/12/2026", Formatters.formatDateId(weekStart))
+        assertEquals("13/12/2026", Formatters.formatDateId(weekEnd))
+        assertEquals("2026-12", Formatters.monthKey(anchor))
     }
 
     @Test
@@ -149,6 +169,150 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun duplicateTransactionDetector_flagsSameDaySameAmountMatches_andRespectsIgnoreId() {
+        val dayNoon = Calendar.getInstance().apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 10, 12, 0, 0)
+        }.timeInMillis
+        val existing = listOf(
+            FinancialTransaction(
+                id = "tx_1",
+                userId = "u1",
+                dateEpochMillis = dayNoon,
+                type = TransactionType.EXPENSE.name,
+                categoryId = "exp_makan",
+                categoryName = "Makan dan Minum",
+                description = "Kopi Kenangan Siang",
+                amount = 45_000L,
+                paymentMethod = "QRIS"
+            )
+        )
+
+        val exactDup = DuplicateTransactionDetector.findPotentialDuplicates(
+            dateEpochMillis = dayNoon + 3_600_000L,
+            type = TransactionType.EXPENSE,
+            amount = 45_000L,
+            categoryId = "exp_makan",
+            description = "Kopi Kenangan Siang!",
+            existingTransactions = existing
+        )
+        assertEquals(1, exactDup.size)
+
+        val ignoredSelf = DuplicateTransactionDetector.findPotentialDuplicates(
+            dateEpochMillis = dayNoon,
+            type = TransactionType.EXPENSE,
+            amount = 45_000L,
+            categoryId = "exp_makan",
+            description = "Kopi Kenangan Siang",
+            existingTransactions = existing,
+            ignoreTransactionId = "tx_1"
+        )
+        assertTrue(ignoredSelf.isEmpty())
+
+        val differentAmount = DuplicateTransactionDetector.findPotentialDuplicates(
+            dateEpochMillis = dayNoon,
+            type = TransactionType.EXPENSE,
+            amount = 50_000L,
+            categoryId = "exp_makan",
+            description = "Kopi Kenangan Siang",
+            existingTransactions = existing
+        )
+        assertTrue(differentAmount.isEmpty())
+    }
+
+    @Test
+    fun computeWalletStatuses_conservesTotalBalanceAcrossWalletTransfers() {
+        val cashWallet = Wallet(
+            id = "wallet_cash",
+            userId = "u1",
+            name = "Dompet Tunai",
+            walletType = WalletType.CASH.name,
+            initialBalance = 200_000L,
+            defaultWallet = true
+        )
+        val bankWallet = Wallet(
+            id = "wallet_bank",
+            userId = "u1",
+            name = "Rekening Bank",
+            walletType = WalletType.BANK.name,
+            initialBalance = 1_000_000L,
+            defaultWallet = true
+        )
+        val dayMillis = Calendar.getInstance().apply {
+            clear()
+            set(2026, Calendar.DECEMBER, 10, 12, 0, 0)
+        }.timeInMillis
+
+        val txs = listOf(
+            FinancialTransaction(
+                id = "t1",
+                userId = "u1",
+                dateEpochMillis = dayMillis,
+                type = TransactionType.INCOME.name,
+                categoryId = "inc_gaji",
+                categoryName = "Gaji",
+                description = "Gaji",
+                amount = 2_000_000L,
+                paymentMethod = "Transfer",
+                walletId = "wallet_bank",
+                walletName = "Rekening Bank"
+            ),
+            FinancialTransaction(
+                id = "t2",
+                userId = "u1",
+                dateEpochMillis = dayMillis,
+                type = TransactionType.EXPENSE.name,
+                categoryId = "exp_makan",
+                categoryName = "Makan",
+                description = "Makan Siang",
+                amount = 100_000L,
+                paymentMethod = "Cash",
+                walletId = "wallet_cash",
+                walletName = "Dompet Tunai"
+            )
+        )
+        val transfers = listOf(
+            WalletTransfer(
+                id = "tr_1",
+                userId = "u1",
+                fromWalletId = "wallet_bank",
+                fromWalletName = "Rekening Bank",
+                toWalletId = "wallet_cash",
+                toWalletName = "Dompet Tunai",
+                amount = 500_000L,
+                dateEpochMillis = dayMillis,
+                dateFormatted = "10/12/2026"
+            )
+        )
+
+        val statuses = FinanceComputations.computeWalletStatuses(
+            wallets = listOf(cashWallet, bankWallet),
+            transactions = txs,
+            transfers = transfers
+        )
+        val cashStatus = statuses.first { it.wallet.id == "wallet_cash" }
+        val bankStatus = statuses.first { it.wallet.id == "wallet_bank" }
+
+        // Cash: 200k initial - 100k expense + 500k transferIn = 600k
+        assertEquals(600_000L, cashStatus.currentBalance)
+        // Bank: 1,000k initial + 2,000k income - 500k transferOut = 2,500k
+        assertEquals(2_500_000L, bankStatus.currentBalance)
+        // Combined balance conserved = 3,100k, and month summary ignores internal transfer
+        assertEquals(3_100_000L, statuses.sumOf { it.currentBalance })
+
+        val bookSummary = FinanceComputations.computeMonthBookSummary(
+            transactions = txs,
+            initialBalance = 1_200_000L,
+            year = 2026,
+            monthZeroBased = Calendar.DECEMBER
+        )
+        assertEquals(2_000_000L, bookSummary.totalIncome)
+        assertEquals(100_000L, bookSummary.totalExpense)
+        assertEquals(1_900_000L, bookSummary.netDifference)
+        assertEquals(2, bookSummary.transactionCount)
+    }
+
+    @Test
     fun googleSheetsClient_parseCsvRows_parsesValidAndSkipsEmpty() {
         val csv = listOf(
             "ID,Tanggal,Jenis,Kategori,Keterangan,Nominal,Metode Pembayaran,Catatan,Diperbarui",
@@ -213,5 +377,110 @@ class ExampleUnitTest {
         assertTrue(sheetXml.contains("<row r=\"9\">"))
         assertTrue(sheetXml.contains("<row r=\"10\">"))
         assertTrue(sheetXml.contains("Penjualan Produk Unggulan"))
+    }
+
+    @Test
+    fun whatsAppBotHelper_parsesCommandsAndFormatsOfficialMessages() {
+        assertEquals(WhatsAppBotCommand.CheckBalance, WhatsAppBotHelper.parseCommand("/saldo"))
+        assertEquals(WhatsAppBotCommand.CheckProfit, WhatsAppBotHelper.parseCommand("/untung"))
+        assertEquals(WhatsAppBotCommand.CheckProfit, WhatsAppBotHelper.parseCommand("!laba"))
+        assertEquals(WhatsAppBotCommand.CheckBills, WhatsAppBotHelper.parseCommand("/tagihan"))
+        assertEquals(WhatsAppBotCommand.CheckNotifications, WhatsAppBotHelper.parseCommand("/notif"))
+        assertEquals(WhatsAppBotCommand.FullReport, WhatsAppBotHelper.parseCommand("/laporan"))
+
+        val catatCmd = WhatsAppBotHelper.parseCommand("/catat Kopi susu 25rb pakai QRIS")
+        assertTrue(catatCmd is WhatsAppBotCommand.RecordTransaction)
+        assertEquals(
+            "Kopi susu 25rb pakai QRIS",
+            (catatCmd as WhatsAppBotCommand.RecordTransaction).transactionText
+        )
+
+        val plainCmd = WhatsAppBotHelper.parseCommand("Beli token listrik 200rb")
+        assertTrue(plainCmd is WhatsAppBotCommand.RecordTransaction)
+        assertEquals(
+            "Beli token listrik 200rb",
+            (plainCmd as WhatsAppBotCommand.RecordTransaction).transactionText
+        )
+
+        val snapshot = com.example.ai.FinancialContextSnapshot(
+            userName = "Budi",
+            totalBalance = 4_500_000L,
+            initialBalance = 0L,
+            todayIncome = 0L,
+            todayExpense = 0L,
+            weekPeriodLabel = "Minggu Ini",
+            weekIncome = 0L,
+            weekExpense = 450_000L,
+            monthPeriodLabel = "Desember 2026",
+            monthIncome = 6_000_000L,
+            monthExpense = 1_500_000L,
+            monthNet = 4_500_000L,
+            prevMonthPeriodLabel = "November 2026",
+            prevMonthIncome = 5_000_000L,
+            prevMonthExpense = 1_200_000L,
+            prevMonthNet = 3_800_000L,
+            topExpenseCategoryName = "Belanja",
+            topExpenseCategoryAmount = 900_000L,
+            topExpensePrevMonthAmount = 780_000L,
+            topExpenseChangePercent = 15,
+            categoryExpenseBreakdown = emptyList(),
+            walletBalances = listOf(
+                "Rekening Bank" to 3_000_000L,
+                "Dompet Tunai" to 500_000L,
+                "E-Wallet" to 1_000_000L
+            ),
+            dueBillsSummary = emptyList(),
+            savingsSummary = emptyList(),
+            recentTransactionsSummary = emptyList()
+        )
+        val alerts = com.example.ui.SmartAlertsSummary(
+            isLowBalance = true,
+            currentTotalBalance = 4_500_000L,
+            lowBalanceThreshold = 5_000_000L,
+            negativeWallets = emptyList(),
+            dueReminders = listOf(
+                com.example.data.model.RecurringTransaction(
+                    id = "bill_1",
+                    title = "Internet Kantor",
+                    amount = 350_000L,
+                    nextDueFormatted = "12/12/2026",
+                    nextDueEpochMillis = System.currentTimeMillis() + 86_400_000L
+                )
+            )
+        )
+
+        val fullStatus = WhatsAppBotHelper.buildFullWhatsappStatusMessage(snapshot, alerts)
+        assertTrue(fullStatus.contains("Rp 4.500.000"))
+        assertTrue(fullStatus.contains("+Rp 4.500.000"))
+        assertTrue(fullStatus.contains("Rekening Bank"))
+        assertTrue(fullStatus.contains("Internet Kantor"))
+        assertTrue(fullStatus.contains("Saldo menipis"))
+    }
+
+    @Test
+    fun primaryThreeWallets_alwaysReturnsBankCashEwalletInFixedOrder() {
+        val cashOnly = listOf(
+            Wallet(
+                id = "w_cash",
+                userId = "u1",
+                name = "Dompet Tunai",
+                walletType = WalletType.CASH.name,
+                initialBalance = 350_000L,
+                defaultWallet = true
+            )
+        )
+        val statuses = FinanceComputations.computeWalletStatuses(
+            wallets = cashOnly,
+            transactions = emptyList(),
+            transfers = emptyList()
+        )
+        val three = FinanceComputations.primaryThreeWallets(statuses)
+        assertEquals(3, three.size)
+        assertEquals(WalletType.BANK, three[0].wallet.walletTypeEnum)
+        assertEquals(WalletType.CASH, three[1].wallet.walletTypeEnum)
+        assertEquals(WalletType.EWALLET, three[2].wallet.walletTypeEnum)
+        assertEquals(0L, three[0].currentBalance)
+        assertEquals(350_000L, three[1].currentBalance)
+        assertEquals(0L, three[2].currentBalance)
     }
 }

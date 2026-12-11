@@ -161,12 +161,12 @@ fun RecurringTransactionsScreen(
                     }
                     Column {
                         Text(
-                            text = "Transaksi Berulang",
+                            text = "Tagihan",
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "Pengingat & pencatatan otomatis terjadwal",
+                            text = "Pengingat tagihan & pencatatan rutin terjadwal",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -186,7 +186,7 @@ fun RecurringTransactionsScreen(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Jadwal", maxLines = 1, softWrap = false)
+                    Text("Tagihan", maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -289,7 +289,7 @@ fun RecurringTransactionsScreen(
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Belum Ada Jadwal Berulang",
+                            text = "Belum Ada Tagihan",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Spacer(modifier = Modifier.height(6.dp))
@@ -493,8 +493,8 @@ fun RecurringTransactionsScreen(
     deleteConfirmRule?.let { rule ->
         AlertDialog(
             onDismissRequest = { deleteConfirmRule = null },
-            title = { Text("Hapus Jadwal Berulang?") },
-            text = { Text("Jadwal \"${rule.title}\" akan dihentikan dan dihapus.") },
+        title = { Text("Hapus Tagihan?") },
+            text = { Text("Tagihan \"${rule.title}\" akan dihentikan dan dihapus.") },
             confirmButton = {
                 TextButton(onClick = {
                     onDeleteRule(rule.id, rule.title)
@@ -578,7 +578,7 @@ private fun RecurringRuleEditorDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),
-        title = { Text(if (editingRule == null) "Jadwal Transaksi Berulang" else "Ubah Jadwal Berulang") },
+        title = { Text(if (editingRule == null) "Tambah Tagihan & Jadwal" else "Ubah Tagihan") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),

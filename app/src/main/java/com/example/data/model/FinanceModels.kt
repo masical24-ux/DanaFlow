@@ -114,6 +114,17 @@ enum class RecurringTemplateKind(
     }
 }
 
+enum class WalletType(val labelId: String, val defaultIconKey: String, val defaultColorHex: String) {
+    CASH("Tunai", "payments", "#059669"),
+    BANK("Rekening Bank", "account_balance", "#0284C7"),
+    EWALLET("E-Wallet", "smartphone", "#7C3AED");
+
+    companion object {
+        fun fromRaw(raw: String?): WalletType =
+            entries.firstOrNull { it.name == raw } ?: CASH
+    }
+}
+
 object PaymentMethods {
     val defaultMethods = listOf(
         "Cash",
@@ -187,6 +198,8 @@ data class FinancialTransaction(
     val notes: String? = null,
     val sourceIncomeId: String? = null,
     val sourceIncomeLabel: String? = null,
+    val walletId: String? = null,
+    val walletName: String? = null,
     val syncStatus: String = SyncStatus.LOCAL_ONLY.name,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
@@ -206,6 +219,12 @@ data class FinancialTransaction(
         } else {
             null
         }
+        val cleanWalletId = walletId?.trim()?.takeIf { it.isNotEmpty() }?.take(128)
+        val cleanWalletName = if (cleanWalletId != null) {
+            walletName?.trim()?.takeIf { it.isNotEmpty() }?.take(60)
+        } else {
+            null
+        }
         val raw = mutableMapOf<String, Any?>(
             "userId" to ownerUid,
             "dateEpochMillis" to dateEpochMillis,
@@ -219,6 +238,8 @@ data class FinancialTransaction(
             "notes" to notes?.trim()?.takeIf { it.isNotEmpty() }?.take(500),
             "sourceIncomeId" to cleanSourceId,
             "sourceIncomeLabel" to cleanSourceLabel,
+            "walletId" to cleanWalletId,
+            "walletName" to cleanWalletName,
             "syncStatus" to SyncStatus.fromRaw(syncStatus).name,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -234,6 +255,12 @@ data class FinancialTransaction(
         } else {
             ""
         }
+        val cleanWalletId = walletId?.trim()?.take(128).orEmpty()
+        val cleanWalletName = if (cleanWalletId.isNotEmpty()) {
+            walletName?.trim()?.take(60).orEmpty()
+        } else {
+            ""
+        }
         val raw = mutableMapOf<String, Any?>(
             "dateEpochMillis" to dateEpochMillis,
             "dateFormatted" to dateFormatted.take(20),
@@ -246,6 +273,8 @@ data class FinancialTransaction(
             "notes" to (notes?.trim()?.take(500) ?: ""),
             "sourceIncomeId" to cleanSourceId,
             "sourceIncomeLabel" to cleanSourceLabel,
+            "walletId" to cleanWalletId,
+            "walletName" to cleanWalletName,
             "syncStatus" to SyncStatus.fromRaw(syncStatus).name,
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -496,5 +525,145 @@ object DefaultCategories {
         SeedCategory("exp_pembelian", "Pembelian barang", TransactionType.EXPENSE, "inventory_2", "#DB2777"),
         SeedCategory("exp_gaji_karyawan", "Gaji karyawan", TransactionType.EXPENSE, "groups", "#0F766E"),
         SeedCategory("exp_lainnya", "Pengeluaran lainnya", TransactionType.EXPENSE, "more_horiz", "#64748B")
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Wallet(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val walletType: String = WalletType.CASH.name,
+    val initialBalance: Long = 0L,
+    val iconKey: String = "payments",
+    val colorHex: String = "#059669",
+    val defaultWallet: Boolean = false,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+) {
+    @get:Exclude
+    val walletTypeEnum: WalletType
+        get() = WalletType.fromRaw(walletType)
+
+    fun toCreateMap(ownerUid: String): Map<String, Any> = mapOf(
+        "userId" to ownerUid,
+        "name" to name.trim().take(60),
+        "walletType" to WalletType.fromRaw(walletType).name,
+        "initialBalance" to initialBalance.coerceIn(0L, 1_000_000_000_000L),
+        "iconKey" to iconKey.ifBlank { walletTypeEnum.defaultIconKey }.take(40),
+        "colorHex" to colorHex.ifBlank { walletTypeEnum.defaultColorHex }.take(20),
+        "defaultWallet" to defaultWallet,
+        "createdAt" to FieldValue.serverTimestamp(),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    fun toUpdateMap(): Map<String, Any> = mapOf(
+        "name" to name.trim().take(60),
+        "walletType" to WalletType.fromRaw(walletType).name,
+        "initialBalance" to initialBalance.coerceIn(0L, 1_000_000_000_000L),
+        "iconKey" to iconKey.ifBlank { walletTypeEnum.defaultIconKey }.take(40),
+        "colorHex" to colorHex.ifBlank { walletTypeEnum.defaultColorHex }.take(20),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class WalletTransfer(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val fromWalletId: String = "",
+    val fromWalletName: String = "",
+    val toWalletId: String = "",
+    val toWalletName: String = "",
+    val amount: Long = 0L,
+    val dateEpochMillis: Long = 0L,
+    val dateFormatted: String = "",
+    val note: String? = null,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(ownerUid: String): Map<String, Any> {
+        val raw = mutableMapOf<String, Any?>(
+            "userId" to ownerUid,
+            "fromWalletId" to fromWalletId.trim().take(128),
+            "fromWalletName" to fromWalletName.trim().take(60),
+            "toWalletId" to toWalletId.trim().take(128),
+            "toWalletName" to toWalletName.trim().take(60),
+            "amount" to amount.coerceAtLeast(1L),
+            "dateEpochMillis" to dateEpochMillis.coerceAtLeast(0L),
+            "dateFormatted" to dateFormatted.take(20),
+            "note" to note?.trim()?.takeIf { it.isNotEmpty() }?.take(300),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MonthlyClosure(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val monthKey: String = "",
+    val periodLabel: String = "",
+    val locked: Boolean = true,
+    val totalIncomeSnapshot: Long = 0L,
+    val totalExpenseSnapshot: Long = 0L,
+    val endingBalanceSnapshot: Long = 0L,
+    val closedAtEpochMillis: Long = 0L,
+    val closedByName: String = "",
+    val note: String? = null,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+) {
+    fun toCreateMap(ownerUid: String): Map<String, Any> {
+        val raw = mutableMapOf<String, Any?>(
+            "userId" to ownerUid,
+            "monthKey" to monthKey.trim().take(10),
+            "periodLabel" to periodLabel.trim().take(60),
+            "locked" to locked,
+            "totalIncomeSnapshot" to totalIncomeSnapshot.coerceAtLeast(0L),
+            "totalExpenseSnapshot" to totalExpenseSnapshot.coerceAtLeast(0L),
+            "endingBalanceSnapshot" to endingBalanceSnapshot,
+            "closedAtEpochMillis" to closedAtEpochMillis.coerceAtLeast(0L),
+            "closedByName" to closedByName.trim().ifBlank { "Pengguna DanaFlow" }.take(100),
+            "note" to note?.trim()?.takeIf { it.isNotEmpty() }?.take(300),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        @Suppress("UNCHECKED_CAST")
+        return raw.filterValues { it != null } as Map<String, Any>
+    }
+
+    fun toUpdateMap(): Map<String, Any> = mapOf(
+        "periodLabel" to periodLabel.trim().take(60),
+        "locked" to locked,
+        "totalIncomeSnapshot" to totalIncomeSnapshot.coerceAtLeast(0L),
+        "totalExpenseSnapshot" to totalExpenseSnapshot.coerceAtLeast(0L),
+        "endingBalanceSnapshot" to endingBalanceSnapshot,
+        "closedAtEpochMillis" to closedAtEpochMillis.coerceAtLeast(0L),
+        "closedByName" to closedByName.trim().ifBlank { "Pengguna DanaFlow" }.take(100),
+        "note" to (note?.trim()?.take(300) ?: ""),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+object DefaultWallets {
+    data class SeedWallet(
+        val id: String,
+        val name: String,
+        val walletType: WalletType,
+        val iconKey: String,
+        val colorHex: String
+    )
+
+    val all: List<SeedWallet> = listOf(
+        SeedWallet("wallet_cash", "Dompet Tunai", WalletType.CASH, "payments", "#059669"),
+        SeedWallet("wallet_bank", "Rekening Bank", WalletType.BANK, "account_balance", "#0284C7"),
+        SeedWallet("wallet_ewallet", "E-Wallet", WalletType.EWALLET, "smartphone", "#7C3AED")
     )
 }
