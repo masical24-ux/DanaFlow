@@ -33,11 +33,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Autorenew
-import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,6 +73,7 @@ import com.example.data.model.RecurringTemplateKind
 import com.example.data.model.RecurringTransaction
 import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.util.Formatters
@@ -213,7 +211,7 @@ fun RecurringTransactionsScreen(
                                 .padding(end = 8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
+                                imageVector = DanaFlowIcons.NotificationsActive,
                                 contentDescription = "Izin Notifikasi",
                                 tint = financeColors.warning
                             )
@@ -282,7 +280,7 @@ fun RecurringTransactionsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Autorenew,
+                            imageVector = DanaFlowIcons.Autorenew,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(42.dp)
@@ -342,7 +340,7 @@ fun RecurringTransactionsScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Autorenew,
+                                        imageVector = DanaFlowIcons.Autorenew,
                                         contentDescription = rule.title,
                                         tint = accent,
                                         modifier = Modifier.size(20.dp)
@@ -677,7 +675,7 @@ private fun RecurringRuleEditorDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(DanaFlowIcons.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Jatuh tempo: ${Formatters.formatDateId(nextDueMillis)}", style = MaterialTheme.typography.bodySmall)
                         }

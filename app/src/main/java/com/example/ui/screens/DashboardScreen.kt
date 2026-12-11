@@ -23,22 +23,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
-import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material.icons.rounded.Today
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -78,6 +65,7 @@ import com.example.ui.FinanceComputations
 import com.example.ui.SmartAlertsSummary
 import com.example.ui.WalletStatus
 import com.example.ui.components.CategoryVisuals
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.components.TransactionCard
 import com.example.ui.theme.Emerald500
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -214,7 +202,7 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = if (isConnected) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                            imageVector = if (isConnected) DanaFlowIcons.CloudDone else DanaFlowIcons.CloudOff,
                             contentDescription = "Status Google Sheets",
                             tint = if (isConnected) financeColors.income else financeColors.mutedText,
                             modifier = Modifier.size(15.dp)
@@ -235,7 +223,7 @@ fun DashboardScreen(
                         if (isConnected) {
                             Spacer(modifier = Modifier.width(4.dp))
                             Icon(
-                                imageVector = Icons.Rounded.Sync,
+                                imageVector = DanaFlowIcons.Sync,
                                 contentDescription = "Sinkronkan",
                                 tint = financeColors.income,
                                 modifier = Modifier.size(14.dp)
@@ -298,7 +286,7 @@ fun DashboardScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                                        imageVector = DanaFlowIcons.TrendingUp,
                                         contentDescription = "Status",
                                         tint = SunnyYellow,
                                         modifier = Modifier.size(14.dp)
@@ -355,7 +343,7 @@ fun DashboardScreen(
                                         .padding(end = 8.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.CalendarMonth,
+                                        imageVector = DanaFlowIcons.CalendarMonth,
                                         contentDescription = "Kalender Keuangan & Tutup Buku",
                                         tint = PureWhite,
                                         modifier = Modifier.size(17.dp)
@@ -396,7 +384,7 @@ fun DashboardScreen(
                                     }
                                     Spacer(modifier = Modifier.width(2.dp))
                                     Icon(
-                                        imageVector = Icons.Rounded.ChevronRight,
+                                        imageVector = DanaFlowIcons.ChevronRight,
                                         contentDescription = null,
                                         tint = PureWhite,
                                         modifier = Modifier.size(16.dp)
@@ -435,7 +423,7 @@ fun DashboardScreen(
                                 .padding(end = 8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.WarningAmber,
+                                imageVector = DanaFlowIcons.WarningAmber,
                                 contentDescription = "Peringatan Saldo",
                                 tint = financeColors.expense,
                                 modifier = Modifier.size(22.dp)
@@ -627,7 +615,7 @@ fun DashboardScreen(
                                 .padding(end = 8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
+                                imageVector = DanaFlowIcons.NotificationsActive,
                                 contentDescription = "Pengingat Tagihan",
                                 tint = financeColors.warning,
                                 modifier = Modifier.size(22.dp)
@@ -711,7 +699,7 @@ fun DashboardScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Flag,
+                                    imageVector = DanaFlowIcons.Flag,
                                     contentDescription = "Target Tabungan",
                                     tint = financeColors.income,
                                     modifier = Modifier.size(20.dp)
@@ -795,7 +783,7 @@ fun DashboardScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
+                                imageVector = DanaFlowIcons.ReceiptLong,
                                 contentDescription = "Tagihan",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
@@ -994,7 +982,7 @@ private fun CashflowPulseCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                            imageVector = DanaFlowIcons.TrendingUp,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -1124,7 +1112,7 @@ private fun CashflowPulseCard(
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Rounded.Today,
+                                imageVector = DanaFlowIcons.Today,
                                 contentDescription = "Arus Hari Ini",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp)
@@ -1169,7 +1157,7 @@ private fun CashflowPulseCard(
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Rounded.LocalFireDepartment,
+                                imageVector = DanaFlowIcons.LocalFireDepartment,
                                 contentDescription = "Pos Terbesar",
                                 tint = financeColors.warning,
                                 modifier = Modifier.size(14.dp)

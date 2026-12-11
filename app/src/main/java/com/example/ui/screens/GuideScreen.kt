@@ -18,10 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -32,7 +28,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -51,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.sheets.SheetsTemplates
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
 
@@ -109,7 +105,7 @@ fun GuideScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, tint = financeColors.income)
+                            Icon(DanaFlowIcons.Chat, contentDescription = null, tint = financeColors.income)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Integrasi Bot WhatsApp",
@@ -239,7 +235,7 @@ fun GuideScreen(
                                         },
                                         modifier = Modifier.testTag("guide_copy_wa_webhook_payload")
                                     ) {
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(DanaFlowIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Salin Template JSON", maxLines = 1, softWrap = false)
                                     }
@@ -250,7 +246,7 @@ fun GuideScreen(
                                         },
                                         modifier = Modifier.testTag("guide_copy_apps_script_quick")
                                     ) {
-                                        Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(DanaFlowIcons.Code, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Salin Script", maxLines = 1, softWrap = false)
                                     }
@@ -291,7 +287,7 @@ fun GuideScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Icon(
-                                        Icons.Rounded.ContentCopy,
+                                        DanaFlowIcons.ContentCopy,
                                         contentDescription = "Salin perintah",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(15.dp)
@@ -318,7 +314,7 @@ fun GuideScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.TableChart, contentDescription = null, tint = financeColors.income)
+                        Icon(DanaFlowIcons.TableChart, contentDescription = null, tint = financeColors.income)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Template Kolom Google Spreadsheet",
@@ -370,7 +366,7 @@ fun GuideScreen(
                             onCopied("Header kolom disalin ke clipboard")
                         }
                     ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(DanaFlowIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Salin Header Kolom")
                     }
@@ -426,7 +422,7 @@ fun GuideScreen(
                                 .weight(1f)
                                 .padding(end = 8.dp)
                         ) {
-                            Icon(Icons.Rounded.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(DanaFlowIcons.Code, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Kode Google Apps Script",
@@ -441,7 +437,7 @@ fun GuideScreen(
                                 onCopied("Kode Apps Script berhasil disalin")
                             }
                         ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(DanaFlowIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Salin Kode", maxLines = 1, softWrap = false)
                         }
@@ -474,7 +470,7 @@ fun GuideScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.InstallMobile, contentDescription = null, tint = financeColors.income)
+                        Icon(DanaFlowIcons.InstallMobile, contentDescription = null, tint = financeColors.income)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Panduan Deployment & Instalasi HP",

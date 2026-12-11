@@ -14,11 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.CloudQueue
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -221,10 +216,10 @@ fun TransactionCard(
 fun SyncStatusChip(status: SyncStatus) {
     val financeColors = LocalFinanceColors.current
     val (icon, tint, label) = when (status) {
-        SyncStatus.SYNCED -> Triple(Icons.Rounded.CloudDone, financeColors.income, "Sheets")
-        SyncStatus.PENDING -> Triple(Icons.Rounded.CloudQueue, financeColors.warning, "Antre")
-        SyncStatus.LOCAL_ONLY -> Triple(Icons.Rounded.CloudOff, financeColors.mutedText, "Cloud")
-        SyncStatus.ERROR -> Triple(Icons.Rounded.ErrorOutline, financeColors.expense, "Retry")
+        SyncStatus.SYNCED -> Triple(DanaFlowIcons.CloudDone, financeColors.income, "Sheets")
+        SyncStatus.PENDING -> Triple(DanaFlowIcons.CloudQueue, financeColors.warning, "Antre")
+        SyncStatus.LOCAL_ONLY -> Triple(DanaFlowIcons.CloudOff, financeColors.mutedText, "Cloud")
+        SyncStatus.ERROR -> Triple(DanaFlowIcons.ErrorOutline, financeColors.expense, "Retry")
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,

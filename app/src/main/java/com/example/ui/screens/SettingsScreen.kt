@@ -23,24 +23,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.HelpOutline
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Autorenew
-import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Category
-import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.SmartToy
-import androidx.compose.material.icons.rounded.TableChart
-import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.AlertDialog
@@ -78,6 +63,7 @@ import com.example.data.model.UserProfile
 import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.ThemePreferences
 import com.example.ui.components.CategoryVisuals
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.components.InitialBalanceDialog
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
@@ -256,7 +242,7 @@ fun SettingsScreen(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = financeColors.expense),
                             border = BorderStroke(1.dp, financeColors.expense.copy(alpha = 0.5f))
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Icon(DanaFlowIcons.Logout, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Keluar", maxLines = 1, softWrap = false)
                         }
@@ -296,7 +282,7 @@ fun SettingsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AccountBalanceWallet,
+                                imageVector = DanaFlowIcons.AccountBalanceWallet,
                                 contentDescription = "Saldo Awal",
                                 tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(21.dp)
@@ -351,7 +337,7 @@ fun SettingsScreen(
                             .testTag("settings_wallets_button"),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(DanaFlowIcons.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Dompet ($walletCount)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
@@ -363,7 +349,7 @@ fun SettingsScreen(
                             .testTag("settings_calendar_button"),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(DanaFlowIcons.CalendarMonth, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (lockedMonthCount > 0) "Tutup Buku ($lockedMonthCount)" else "Kalender Buku",
@@ -385,7 +371,7 @@ fun SettingsScreen(
                             .testTag("settings_savings_goals_button"),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(DanaFlowIcons.Flag, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Target Tabungan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
@@ -397,7 +383,7 @@ fun SettingsScreen(
                             .testTag("settings_recurring_button"),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Icon(Icons.Rounded.Autorenew, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(DanaFlowIcons.Autorenew, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Tagihan", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
@@ -420,7 +406,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(DanaFlowIcons.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text(
@@ -435,7 +421,7 @@ fun SettingsScreen(
                             }
                         }
                         TextButton(onClick = onOpenAiAssistant) {
-                            Icon(Icons.Rounded.SmartToy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(DanaFlowIcons.SmartToy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Buka AI")
                         }
@@ -511,7 +497,7 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.TableChart, contentDescription = null, tint = financeColors.income)
+                        Icon(DanaFlowIcons.TableChart, contentDescription = null, tint = financeColors.income)
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -615,7 +601,7 @@ fun SettingsScreen(
                                 .testTag("save_sheets_config_button"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Icon(DanaFlowIcons.Save, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Simpan", maxLines = 1, softWrap = false)
                         }
@@ -631,7 +617,7 @@ fun SettingsScreen(
                                 .testTag("test_sheets_connection_button"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Icon(Icons.Rounded.WifiTethering, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Icon(DanaFlowIcons.WifiTethering, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Uji Koneksi", maxLines = 1, softWrap = false)
                         }
@@ -650,7 +636,7 @@ fun SettingsScreen(
                                 .testTag("push_backup_sheets_button"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Icon(DanaFlowIcons.Backup, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Backup Semua", maxLines = 1, softWrap = false)
                         }
@@ -664,7 +650,7 @@ fun SettingsScreen(
                                 .testTag("pull_from_sheets_button"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Icon(DanaFlowIcons.CloudDownload, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Tarik Data", maxLines = 1, softWrap = false)
                         }
@@ -683,7 +669,7 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Category, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(DanaFlowIcons.Category, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -805,7 +791,7 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(DanaFlowIcons.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Tampilan Aplikasi",
@@ -852,7 +838,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                        imageVector = DanaFlowIcons.HelpOutline,
                         contentDescription = null,
                         tint = PureWhite,
                         modifier = Modifier.size(26.dp)

@@ -23,14 +23,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
-import androidx.compose.material.icons.outlined.Assessment
-import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Assessment
-import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -86,6 +80,7 @@ import com.example.data.preferences.ThemePreferences
 import com.example.data.repository.FinanceRepository
 import com.example.ui.FinanceViewModel
 import com.example.ui.UiState
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.components.FloatingAiBubbleOverlay
 import com.example.ui.screens.AddEditTransactionScreen
 import com.example.ui.screens.AiAssistantScreen
@@ -125,10 +120,10 @@ private enum class MainTab(
     val unselectedIcon: ImageVector,
     val testTag: String
 ) {
-    DASHBOARD("Dashboard", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_dashboard"),
-    TRANSACTIONS("Transaksi", Icons.AutoMirrored.Rounded.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong, "nav_transactions"),
+    DASHBOARD("Dashboard", DanaFlowIcons.Dashboard, DanaFlowIcons.DashboardOutlined, "nav_dashboard"),
+    TRANSACTIONS("Transaksi", DanaFlowIcons.ReceiptLong, DanaFlowIcons.ReceiptLongOutlined, "nav_transactions"),
     ADD("Tambah", Icons.Rounded.Add, Icons.Rounded.Add, "nav_add"),
-    REPORTS("Laporan", Icons.Rounded.Assessment, Icons.Outlined.Assessment, "nav_reports"),
+    REPORTS("Laporan", DanaFlowIcons.Assessment, DanaFlowIcons.AssessmentOutlined, "nav_reports"),
     SETTINGS("Pengaturan", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
 }
 
@@ -303,45 +298,6 @@ private fun DanaFlowShell(
     val snackbarHostState = remember { SnackbarHostState() }
     var lastSnackbarError by remember { mutableStateOf(false) }
 
-    val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
-    val transactionsState by viewModel.transactionsState.collectAsStateWithLifecycle()
-    val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
-    val savingsGoalsState by viewModel.savingsGoalsState.collectAsStateWithLifecycle()
-    val savingsEntriesState by viewModel.savingsEntriesState.collectAsStateWithLifecycle()
-    val recurringState by viewModel.recurringTransactionsState.collectAsStateWithLifecycle()
-    val dueReminders by viewModel.dueRecurringReminders.collectAsStateWithLifecycle()
-    val incomeAllocationMap by viewModel.incomeAllocationMap.collectAsStateWithLifecycle()
-    val incomeFundStatuses by viewModel.incomeFundStatuses.collectAsStateWithLifecycle()
-    val walletsState by viewModel.walletsState.collectAsStateWithLifecycle()
-    val walletStatuses by viewModel.walletStatuses.collectAsStateWithLifecycle()
-    val walletTransfersState by viewModel.walletTransfersState.collectAsStateWithLifecycle()
-    val monthlyClosuresState by viewModel.monthlyClosuresState.collectAsStateWithLifecycle()
-    val lockedMonthKeys by viewModel.lockedMonthKeys.collectAsStateWithLifecycle()
-    val smartAlerts by viewModel.smartAlerts.collectAsStateWithLifecycle()
-    val whatsappNumber by viewModel.whatsappNumber.collectAsStateWithLifecycle()
-    val lowBalanceThreshold by viewModel.lowBalanceThreshold.collectAsStateWithLifecycle()
-    val aiFinancialSnapshot by viewModel.aiFinancialSnapshot.collectAsStateWithLifecycle()
-    val aiChatMessages by viewModel.aiChatMessages.collectAsStateWithLifecycle()
-    val aiStreamingReply by viewModel.aiStreamingReply.collectAsStateWithLifecycle()
-    val aiIsResponding by viewModel.aiIsResponding.collectAsStateWithLifecycle()
-    val aiParseBusy by viewModel.aiParseBusy.collectAsStateWithLifecycle()
-    val aiParseError by viewModel.aiParseError.collectAsStateWithLifecycle()
-    val aiPendingDraft by viewModel.aiPendingDraft.collectAsStateWithLifecycle()
-    val aiLastReceiptUri by viewModel.aiLastReceiptUri.collectAsStateWithLifecycle()
-    val pendingBotCommands by viewModel.pendingBotCommands.collectAsStateWithLifecycle()
-    val botCommandReply by viewModel.botCommandReply.collectAsStateWithLifecycle()
-    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
-
-    val profile = (profileState as? UiState.Success)?.data
-    val allTransactions = (transactionsState as? UiState.Success)?.data ?: emptyList()
-    val categories = (categoriesState as? UiState.Success)?.data ?: emptyList()
-    val savingsGoals = (savingsGoalsState as? UiState.Success)?.data ?: emptyList()
-    val savingsEntries = (savingsEntriesState as? UiState.Success)?.data ?: emptyList()
-    val recurringRules = (recurringState as? UiState.Success)?.data ?: emptyList()
-    val wallets = (walletsState as? UiState.Success)?.data ?: emptyList()
-    val transfers = (walletTransfersState as? UiState.Success)?.data ?: emptyList()
-    val monthlyClosures = (monthlyClosuresState as? UiState.Success)?.data ?: emptyList()
-
     var currentTab by rememberSaveable { mutableStateOf(MainTab.DASHBOARD) }
     var editingTransaction by remember { mutableStateOf<FinancialTransaction?>(null) }
     var activeSubScreen by rememberSaveable { mutableStateOf(SubScreen.NONE) }
@@ -371,7 +327,7 @@ private fun DanaFlowShell(
             WhatsAppBotHelper.sendToWhatsApp(
                 context = context,
                 message = viewModel.buildWhatsappStatusReport(),
-                whatsappNumber = whatsappNumber,
+                whatsappNumber = viewModel.whatsappNumber.value,
                 onNotify = viewModel::showMessage
             )
             onConsumeDispatchWaAlert()
@@ -539,9 +495,12 @@ private fun DanaFlowShell(
                                 )
                             }
                             activeSubScreen == SubScreen.SAVINGS_GOALS -> {
+                                val goalsState by viewModel.savingsGoalsState.collectAsStateWithLifecycle()
+                                val entriesState by viewModel.savingsEntriesState.collectAsStateWithLifecycle()
+                                val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
                                 SavingsGoalsScreen(
-                                    goals = savingsGoals,
-                                    entries = savingsEntries,
+                                    goals = (goalsState as? UiState.Success)?.data ?: emptyList(),
+                                    entries = (entriesState as? UiState.Success)?.data ?: emptyList(),
                                     isBusy = isBusy,
                                     onBack = { activeSubScreen = SubScreen.NONE },
                                     onSaveGoal = { id, title, targetAmt, initCurr, deadline, icon, color, notes ->
@@ -554,9 +513,12 @@ private fun DanaFlowShell(
                                 )
                             }
                             activeSubScreen == SubScreen.RECURRING_TRANSACTIONS -> {
+                                val recurringState by viewModel.recurringTransactionsState.collectAsStateWithLifecycle()
+                                val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+                                val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
                                 RecurringTransactionsScreen(
-                                    rules = recurringRules,
-                                    categories = categories,
+                                    rules = (recurringState as? UiState.Success)?.data ?: emptyList(),
+                                    categories = (categoriesState as? UiState.Success)?.data ?: emptyList(),
                                     isBusy = isBusy,
                                     onBack = { activeSubScreen = SubScreen.NONE },
                                     onSaveRule = { id, title, kind, type, cat, amt, method, freq, dueMs, autoCreate, reminder, active, notes ->
@@ -570,6 +532,20 @@ private fun DanaFlowShell(
                                 )
                             }
                             activeSubScreen == SubScreen.AI_ASSISTANT -> {
+                                val aiFinancialSnapshot by viewModel.aiFinancialSnapshot.collectAsStateWithLifecycle()
+                                val smartAlerts by viewModel.smartAlerts.collectAsStateWithLifecycle()
+                                val aiChatMessages by viewModel.aiChatMessages.collectAsStateWithLifecycle()
+                                val aiStreamingReply by viewModel.aiStreamingReply.collectAsStateWithLifecycle()
+                                val aiIsResponding by viewModel.aiIsResponding.collectAsStateWithLifecycle()
+                                val aiParseBusy by viewModel.aiParseBusy.collectAsStateWithLifecycle()
+                                val aiParseError by viewModel.aiParseError.collectAsStateWithLifecycle()
+                                val aiPendingDraft by viewModel.aiPendingDraft.collectAsStateWithLifecycle()
+                                val aiLastReceiptUri by viewModel.aiLastReceiptUri.collectAsStateWithLifecycle()
+                                val pendingBotCommands by viewModel.pendingBotCommands.collectAsStateWithLifecycle()
+                                val botCommandReply by viewModel.botCommandReply.collectAsStateWithLifecycle()
+                                val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+                                val walletsState by viewModel.walletsState.collectAsStateWithLifecycle()
+                                val whatsappNumber by viewModel.whatsappNumber.collectAsStateWithLifecycle()
                                 AiAssistantScreen(
                                     snapshot = aiFinancialSnapshot,
                                     alerts = smartAlerts,
@@ -582,8 +558,8 @@ private fun DanaFlowShell(
                                     lastReceiptUri = aiLastReceiptUri,
                                     pendingBotCommands = pendingBotCommands,
                                     botCommandReply = botCommandReply,
-                                    categories = categories,
-                                    wallets = wallets,
+                                    categories = (categoriesState as? UiState.Success)?.data ?: emptyList(),
+                                    wallets = (walletsState as? UiState.Success)?.data ?: emptyList(),
                                     whatsappNumber = whatsappNumber,
                                     prefillSmartInput = sharedWhatsappText,
                                     initialModeTab = aiInitialTab,
@@ -626,9 +602,12 @@ private fun DanaFlowShell(
                                 )
                             }
                             activeSubScreen == SubScreen.WALLETS -> {
+                                val walletStatuses by viewModel.walletStatuses.collectAsStateWithLifecycle()
+                                val walletTransfersState by viewModel.walletTransfersState.collectAsStateWithLifecycle()
+                                val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
                                 WalletsScreen(
                                     walletStatuses = walletStatuses,
-                                    transfers = transfers,
+                                    transfers = (walletTransfersState as? UiState.Success)?.data ?: emptyList(),
                                     isBusy = isBusy,
                                     isDateLocked = viewModel::isDateLocked,
                                     onSaveWallet = viewModel::saveWallet,
@@ -647,11 +626,19 @@ private fun DanaFlowShell(
                                 )
                             }
                             activeSubScreen == SubScreen.CALENDAR -> {
+                                val transactionsState by viewModel.transactionsState.collectAsStateWithLifecycle()
+                                val walletTransfersState by viewModel.walletTransfersState.collectAsStateWithLifecycle()
+                                val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+                                val monthlyClosuresState by viewModel.monthlyClosuresState.collectAsStateWithLifecycle()
+                                val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
+                                val incomeAllocationMap by viewModel.incomeAllocationMap.collectAsStateWithLifecycle()
+                                val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+                                val profile = (profileState as? UiState.Success)?.data
                                 FinancialCalendarScreen(
-                                    transactions = allTransactions,
-                                    transfers = transfers,
-                                    categories = categories,
-                                    monthlyClosures = monthlyClosures,
+                                    transactions = (transactionsState as? UiState.Success)?.data ?: emptyList(),
+                                    transfers = (walletTransfersState as? UiState.Success)?.data ?: emptyList(),
+                                    categories = (categoriesState as? UiState.Success)?.data ?: emptyList(),
+                                    monthlyClosures = (monthlyClosuresState as? UiState.Success)?.data ?: emptyList(),
                                     initialBalance = profile?.initialBalance ?: 0L,
                                     incomeAllocationMap = incomeAllocationMap,
                                     isBusy = isBusy,
@@ -669,9 +656,13 @@ private fun DanaFlowShell(
                                 )
                             }
                             editingTransaction != null -> {
+                                val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+                                val incomeFundStatuses by viewModel.incomeFundStatuses.collectAsStateWithLifecycle()
+                                val walletStatuses by viewModel.walletStatuses.collectAsStateWithLifecycle()
+                                val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
                                 AddEditTransactionScreen(
                                     editingTransaction = editingTransaction,
-                                    categories = categories,
+                                    categories = (categoriesState as? UiState.Success)?.data ?: emptyList(),
                                     incomeFundStatuses = incomeFundStatuses,
                                     walletStatuses = walletStatuses,
                                     isDateLocked = viewModel::isDateLocked,
@@ -728,13 +719,23 @@ private fun DanaFlowShell(
                                 when (currentTab) {
                                     MainTab.DASHBOARD -> {
                                         val metrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
+                                        val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
+                                        val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+                                        val incomeAllocationMap by viewModel.incomeAllocationMap.collectAsStateWithLifecycle()
+                                        val savingsGoalsState by viewModel.savingsGoalsState.collectAsStateWithLifecycle()
+                                        val recurringState by viewModel.recurringTransactionsState.collectAsStateWithLifecycle()
+                                        val dueReminders by viewModel.dueRecurringReminders.collectAsStateWithLifecycle()
+                                        val walletStatuses by viewModel.walletStatuses.collectAsStateWithLifecycle()
+                                        val smartAlerts by viewModel.smartAlerts.collectAsStateWithLifecycle()
+                                        val lockedMonthKeys by viewModel.lockedMonthKeys.collectAsStateWithLifecycle()
+                                        val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
                                         DashboardScreen(
                                             metrics = metrics,
-                                            profile = profile,
-                                            categories = categories,
+                                            profile = (profileState as? UiState.Success)?.data,
+                                            categories = (categoriesState as? UiState.Success)?.data ?: emptyList(),
                                             incomeAllocationMap = incomeAllocationMap,
-                                            savingsGoals = savingsGoals,
-                                            recurringRules = recurringRules,
+                                            savingsGoals = (savingsGoalsState as? UiState.Success)?.data ?: emptyList(),
+                                            recurringRules = (recurringState as? UiState.Success)?.data ?: emptyList(),
                                             dueReminders = dueReminders,
                                             walletStatuses = walletStatuses,
                                             smartAlerts = smartAlerts,
@@ -758,7 +759,7 @@ private fun DanaFlowShell(
                                                 WhatsAppBotHelper.sendToWhatsApp(
                                                     context = context,
                                                     message = viewModel.buildWhatsappStatusReport(),
-                                                    whatsappNumber = whatsappNumber,
+                                                    whatsappNumber = viewModel.whatsappNumber.value,
                                                     onNotify = viewModel::showMessage
                                                 )
                                             }
@@ -767,9 +768,11 @@ private fun DanaFlowShell(
                                     MainTab.TRANSACTIONS -> {
                                         val filteredTransactions by viewModel.filteredTransactions.collectAsStateWithLifecycle()
                                         val filterState by viewModel.filterState.collectAsStateWithLifecycle()
+                                        val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+                                        val incomeAllocationMap by viewModel.incomeAllocationMap.collectAsStateWithLifecycle()
                                         TransactionsScreen(
                                             transactions = filteredTransactions,
-                                            categories = categories,
+                                            categories = (categoriesState as? UiState.Success)?.data ?: emptyList(),
                                             filterState = filterState,
                                             incomeAllocationMap = incomeAllocationMap,
                                             onSearchChange = viewModel::updateSearchQuery,
@@ -782,71 +785,80 @@ private fun DanaFlowShell(
                                             onEditTransaction = { tx -> editingTransaction = tx }
                                         )
                                     }
-                                    MainTab.ADD -> AddEditTransactionScreen(
-                                        editingTransaction = null,
-                                        categories = categories,
-                                        incomeFundStatuses = incomeFundStatuses,
-                                        walletStatuses = walletStatuses,
-                                        initialDateOverrideMillis = addTxDateOverrideMillis,
-                                        isDateLocked = viewModel::isDateLocked,
-                                        onCheckDuplicates = { dateMs, type, amount, catId, desc, ignoreId ->
-                                            viewModel.findPotentialDuplicates(
-                                                dateEpochMillis = dateMs,
-                                                type = type,
-                                                amount = amount,
-                                                categoryId = catId,
-                                                description = desc,
-                                                ignoreTransactionId = ignoreId
-                                            )
-                                        },
-                                        isBusy = isBusy,
-                                        onSave = { id, dateMs, type, cat, desc, amt, method, notes, srcId, srcLabel, walletId ->
-                                            viewModel.saveTransaction(
-                                                existingId = id,
-                                                dateEpochMillis = dateMs,
-                                                type = type,
-                                                category = cat,
-                                                description = desc,
-                                                amount = amt,
-                                                paymentMethod = method,
-                                                notes = notes,
-                                                sourceIncomeId = srcId,
-                                                sourceIncomeLabel = srcLabel,
-                                                walletId = walletId,
-                                                onSuccess = {
-                                                    addTxDateOverrideMillis = null
-                                                    currentTab = MainTab.DASHBOARD
-                                                }
-                                            )
-                                        },
-                                        onDelete = {},
-                                        onCancel = {
-                                            addTxDateOverrideMillis = null
-                                            currentTab = MainTab.DASHBOARD
-                                        },
-                                        onCreateCategory = { name, type ->
-                                            viewModel.saveCategory(
-                                                categoryId = null,
-                                                name = name,
-                                                type = type,
-                                                iconKey = if (type == TransactionType.INCOME) "attach_money" else "shopping_bag",
-                                                colorHex = if (type == TransactionType.INCOME) "#00967D" else "#D94A5A"
-                                            )
-                                        },
-                                        onOpenAiSmartCapture = { tabIdx ->
-                                            aiInitialTab = tabIdx
-                                            activeSubScreen = SubScreen.AI_ASSISTANT
-                                        }
-                                    )
+                                    MainTab.ADD -> {
+                                        val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+                                        val incomeFundStatuses by viewModel.incomeFundStatuses.collectAsStateWithLifecycle()
+                                        val walletStatuses by viewModel.walletStatuses.collectAsStateWithLifecycle()
+                                        val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+                                        AddEditTransactionScreen(
+                                            editingTransaction = null,
+                                            categories = (categoriesState as? UiState.Success)?.data ?: emptyList(),
+                                            incomeFundStatuses = incomeFundStatuses,
+                                            walletStatuses = walletStatuses,
+                                            initialDateOverrideMillis = addTxDateOverrideMillis,
+                                            isDateLocked = viewModel::isDateLocked,
+                                            onCheckDuplicates = { dateMs, type, amount, catId, desc, ignoreId ->
+                                                viewModel.findPotentialDuplicates(
+                                                    dateEpochMillis = dateMs,
+                                                    type = type,
+                                                    amount = amount,
+                                                    categoryId = catId,
+                                                    description = desc,
+                                                    ignoreTransactionId = ignoreId
+                                                )
+                                            },
+                                            isBusy = isBusy,
+                                            onSave = { id, dateMs, type, cat, desc, amt, method, notes, srcId, srcLabel, walletId ->
+                                                viewModel.saveTransaction(
+                                                    existingId = id,
+                                                    dateEpochMillis = dateMs,
+                                                    type = type,
+                                                    category = cat,
+                                                    description = desc,
+                                                    amount = amt,
+                                                    paymentMethod = method,
+                                                    notes = notes,
+                                                    sourceIncomeId = srcId,
+                                                    sourceIncomeLabel = srcLabel,
+                                                    walletId = walletId,
+                                                    onSuccess = {
+                                                        addTxDateOverrideMillis = null
+                                                        currentTab = MainTab.DASHBOARD
+                                                    }
+                                                )
+                                            },
+                                            onDelete = {},
+                                            onCancel = {
+                                                addTxDateOverrideMillis = null
+                                                currentTab = MainTab.DASHBOARD
+                                            },
+                                            onCreateCategory = { name, type ->
+                                                viewModel.saveCategory(
+                                                    categoryId = null,
+                                                    name = name,
+                                                    type = type,
+                                                    iconKey = if (type == TransactionType.INCOME) "attach_money" else "shopping_bag",
+                                                    colorHex = if (type == TransactionType.INCOME) "#00967D" else "#D94A5A"
+                                                )
+                                            },
+                                            onOpenAiSmartCapture = { tabIdx ->
+                                                aiInitialTab = tabIdx
+                                                activeSubScreen = SubScreen.AI_ASSISTANT
+                                            }
+                                        )
+                                    }
                                     MainTab.REPORTS -> {
                                         val reportPeriod by viewModel.reportPeriod.collectAsStateWithLifecycle()
                                         val reportData by viewModel.reportData.collectAsStateWithLifecycle()
+                                        val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+                                        val savingsGoalsState by viewModel.savingsGoalsState.collectAsStateWithLifecycle()
+                                        val recurringState by viewModel.recurringTransactionsState.collectAsStateWithLifecycle()
                                         ReportsScreen(
                                             reportData = reportData,
                                             selectedPeriod = reportPeriod,
-                                            categories = categories,
-                                            savingsGoals = savingsGoals,
-                                            recurringRules = recurringRules,
+                                            categories = (categoriesState as? UiState.Success)?.data ?: emptyList(),
+                                            savingsGoals = (savingsGoalsState as? UiState.Success)?.data ?: emptyList(),
+                                            recurringRules = (recurringState as? UiState.Success)?.data ?: emptyList(),
                                             onPeriodChange = viewModel::setReportPeriod,
                                             onShiftPeriod = viewModel::shiftReportAnchor,
                                             onResetToday = viewModel::resetReportAnchorToToday,
@@ -862,40 +874,49 @@ private fun DanaFlowShell(
                                             onNotify = { msg, err -> viewModel.showMessage(msg, err) }
                                         )
                                     }
-                                    MainTab.SETTINGS -> SettingsScreen(
-                                        profile = profile,
-                                        userPhotoUrl = userPhotoUrl,
-                                        categories = categories,
-                                        themeMode = themeMode,
-                                        whatsappNumber = whatsappNumber,
-                                        lowBalanceThreshold = lowBalanceThreshold,
-                                        walletCount = wallets.size,
-                                        lockedMonthCount = lockedMonthKeys.size,
-                                        isBusy = isBusy,
-                                        onUpdateUserProfile = viewModel::updateUserProfileInfo,
-                                        onUpdateInitialBalance = viewModel::updateInitialBalance,
-                                        onSaveWhatsappNumber = viewModel::setWhatsappNumber,
-                                        onSaveLowBalanceThreshold = viewModel::setLowBalanceThreshold,
-                                        onSaveSpreadsheetConfig = viewModel::saveSpreadsheetConfig,
-                                        onTestConnection = viewModel::testSpreadsheetConnection,
-                                        onPushAllToSheets = viewModel::pushAllToSheets,
-                                        onPullFromSheets = viewModel::pullFromSheets,
-                                        onSaveCategory = { id, name, type, icon, color ->
-                                            viewModel.saveCategory(id, name, type, icon, color)
-                                        },
-                                        onDeleteCategory = viewModel::deleteCategory,
-                                        onThemeModeChange = viewModel::setThemeMode,
-                                        onOpenGuide = { activeSubScreen = SubScreen.GUIDE },
-                                        onOpenSavingsGoals = { activeSubScreen = SubScreen.SAVINGS_GOALS },
-                                        onOpenRecurringTransactions = { activeSubScreen = SubScreen.RECURRING_TRANSACTIONS },
-                                        onOpenAiAssistant = {
-                                            aiInitialTab = 0
-                                            activeSubScreen = SubScreen.AI_ASSISTANT
-                                        },
-                                        onOpenWallets = { activeSubScreen = SubScreen.WALLETS },
-                                        onOpenCalendar = { activeSubScreen = SubScreen.CALENDAR },
-                                        onSignOut = onSignOut
-                                    )
+                                    MainTab.SETTINGS -> {
+                                        val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
+                                        val categoriesState by viewModel.categoriesState.collectAsStateWithLifecycle()
+                                        val whatsappNumber by viewModel.whatsappNumber.collectAsStateWithLifecycle()
+                                        val lowBalanceThreshold by viewModel.lowBalanceThreshold.collectAsStateWithLifecycle()
+                                        val walletsState by viewModel.walletsState.collectAsStateWithLifecycle()
+                                        val lockedMonthKeys by viewModel.lockedMonthKeys.collectAsStateWithLifecycle()
+                                        val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+                                        SettingsScreen(
+                                            profile = (profileState as? UiState.Success)?.data,
+                                            userPhotoUrl = userPhotoUrl,
+                                            categories = (categoriesState as? UiState.Success)?.data ?: emptyList(),
+                                            themeMode = themeMode,
+                                            whatsappNumber = whatsappNumber,
+                                            lowBalanceThreshold = lowBalanceThreshold,
+                                            walletCount = ((walletsState as? UiState.Success)?.data ?: emptyList()).size,
+                                            lockedMonthCount = lockedMonthKeys.size,
+                                            isBusy = isBusy,
+                                            onUpdateUserProfile = viewModel::updateUserProfileInfo,
+                                            onUpdateInitialBalance = viewModel::updateInitialBalance,
+                                            onSaveWhatsappNumber = viewModel::setWhatsappNumber,
+                                            onSaveLowBalanceThreshold = viewModel::setLowBalanceThreshold,
+                                            onSaveSpreadsheetConfig = viewModel::saveSpreadsheetConfig,
+                                            onTestConnection = viewModel::testSpreadsheetConnection,
+                                            onPushAllToSheets = viewModel::pushAllToSheets,
+                                            onPullFromSheets = viewModel::pullFromSheets,
+                                            onSaveCategory = { id, name, type, icon, color ->
+                                                viewModel.saveCategory(id, name, type, icon, color)
+                                            },
+                                            onDeleteCategory = viewModel::deleteCategory,
+                                            onThemeModeChange = viewModel::setThemeMode,
+                                            onOpenGuide = { activeSubScreen = SubScreen.GUIDE },
+                                            onOpenSavingsGoals = { activeSubScreen = SubScreen.SAVINGS_GOALS },
+                                            onOpenRecurringTransactions = { activeSubScreen = SubScreen.RECURRING_TRANSACTIONS },
+                                            onOpenAiAssistant = {
+                                                aiInitialTab = 0
+                                                activeSubScreen = SubScreen.AI_ASSISTANT
+                                            },
+                                            onOpenWallets = { activeSubScreen = SubScreen.WALLETS },
+                                            onOpenCalendar = { activeSubScreen = SubScreen.CALENDAR },
+                                            onSignOut = onSignOut
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -914,7 +935,7 @@ private fun DanaFlowShell(
                     WhatsAppBotHelper.sendToWhatsApp(
                         context = context,
                         message = viewModel.buildWhatsappStatusReport(),
-                        whatsappNumber = whatsappNumber,
+                        whatsappNumber = viewModel.whatsappNumber.value,
                         onNotify = viewModel::showMessage
                     )
                 },

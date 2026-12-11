@@ -23,12 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.auth.onGoogleSignInClicked
 import com.example.data.preferences.ThemePreferences
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.theme.Emerald400
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.PureWhite
@@ -164,7 +161,7 @@ fun AuthScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.AccountBalanceWallet,
+                    imageVector = DanaFlowIcons.AccountBalanceWallet,
                     contentDescription = "Logo DanaFlow",
                     tint = PureWhite,
                     modifier = Modifier.size(28.dp)
@@ -263,7 +260,7 @@ fun AuthScreen(
                         trailingIcon = {
                             IconButton(onClick = { passwordVisible = !passwordVisible }) {
                                 Icon(
-                                    imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    imageVector = if (passwordVisible) DanaFlowIcons.VisibilityOff else DanaFlowIcons.Visibility,
                                     contentDescription = if (passwordVisible) "Sembunyikan sandi" else "Lihat sandi",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -401,7 +398,7 @@ fun AuthScreen(
                         )
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Login,
+                            imageVector = DanaFlowIcons.Login,
                             contentDescription = "Masuk dengan Google",
                             tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(19.dp)

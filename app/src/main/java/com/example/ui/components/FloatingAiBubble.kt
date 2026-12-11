@@ -29,12 +29,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -125,24 +121,13 @@ fun FloatingAiBubbleOverlay(
             )
         }
 
-        val showMenuAbove = offsetY > maxHeightPx * 0.48f
-        val showMenuToLeft = offsetX > maxWidthPx * 0.45f
-
         val menuWidth = 228.dp
         val menuWidthPx = with(density) { menuWidth.toPx() }
         val approxMenuHeightPx = with(density) { 236.dp.toPx() }
         val gapPx = with(density) { 10.dp.toPx() }
 
-        val menuOffsetX = if (showMenuToLeft) {
-            (offsetX + bubblePx - menuWidthPx).coerceIn(marginPx, (maxWidthPx - menuWidthPx - marginPx).coerceAtLeast(marginPx))
-        } else {
-            offsetX.coerceIn(marginPx, (maxWidthPx - menuWidthPx - marginPx).coerceAtLeast(marginPx))
-        }
-        val menuOffsetY = if (showMenuAbove) {
-            (offsetY - approxMenuHeightPx - gapPx).coerceAtLeast(marginPx)
-        } else {
-            (offsetY + bubblePx + gapPx).coerceAtMost((maxHeightPx - approxMenuHeightPx - marginPx).coerceAtLeast(marginPx))
-        }
+        val showMenuAbove = if (expanded) offsetY > maxHeightPx * 0.48f else true
+        val showMenuToLeft = if (expanded) offsetX > maxWidthPx * 0.45f else true
 
         AnimatedVisibility(
             visible = expanded,
@@ -160,7 +145,23 @@ fun FloatingAiBubbleOverlay(
                     if (showMenuAbove) 0.95f else 0.05f
                 )
             ),
-            modifier = Modifier.offset { IntOffset(menuOffsetX.roundToInt(), menuOffsetY.roundToInt()) }
+            modifier = Modifier.offset {
+                val curX = offsetX
+                val curY = offsetY
+                val toLeft = curX > maxWidthPx * 0.45f
+                val above = curY > maxHeightPx * 0.48f
+                val mx = if (toLeft) {
+                    (curX + bubblePx - menuWidthPx).coerceIn(marginPx, (maxWidthPx - menuWidthPx - marginPx).coerceAtLeast(marginPx))
+                } else {
+                    curX.coerceIn(marginPx, (maxWidthPx - menuWidthPx - marginPx).coerceAtLeast(marginPx))
+                }
+                val my = if (above) {
+                    (curY - approxMenuHeightPx - gapPx).coerceAtLeast(marginPx)
+                } else {
+                    (curY + bubblePx + gapPx).coerceAtMost((maxHeightPx - approxMenuHeightPx - marginPx).coerceAtLeast(marginPx))
+                }
+                IntOffset(mx.roundToInt(), my.roundToInt())
+            }
         ) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -184,7 +185,7 @@ fun FloatingAiBubbleOverlay(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = DanaFlowIcons.AutoAwesome,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
@@ -213,7 +214,7 @@ fun FloatingAiBubbleOverlay(
                     }
 
                     FloatingAiMenuItem(
-                        icon = Icons.Rounded.AutoAwesome,
+                        icon = DanaFlowIcons.AutoAwesome,
                         label = "Tanya AI Keuangan",
                         accent = MaterialTheme.colorScheme.primary,
                         testTag = "floating_ai_menu_chat",
@@ -223,7 +224,7 @@ fun FloatingAiBubbleOverlay(
                         }
                     )
                     FloatingAiMenuItem(
-                        icon = Icons.AutoMirrored.Rounded.Chat,
+                        icon = DanaFlowIcons.Chat,
                         label = "Bot WA & Suara",
                         accent = financeColors.income,
                         testTag = "floating_ai_menu_wa",
@@ -233,7 +234,7 @@ fun FloatingAiBubbleOverlay(
                         }
                     )
                     FloatingAiMenuItem(
-                        icon = Icons.Rounded.DocumentScanner,
+                        icon = DanaFlowIcons.DocumentScanner,
                         label = "Scan Foto Nota",
                         accent = Color(0xFF7C3AED),
                         testTag = "floating_ai_menu_scan",
@@ -308,23 +309,24 @@ fun FloatingAiBubbleOverlay(
                     }
                 }
         ) {
+            val bubbleGradient = remember(financeColors.navyHeaderStart, financeColors.navyHeaderEnd) {
+                Brush.linearGradient(
+                    listOf(
+                        financeColors.navyHeaderStart,
+                        financeColors.navyHeaderEnd,
+                        Emerald500
+                    )
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                financeColors.navyHeaderStart,
-                                financeColors.navyHeaderEnd,
-                                Emerald500
-                            )
-                        )
-                    ),
+                    .background(bubbleGradient),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.Close else Icons.Rounded.SmartToy,
+                    imageVector = if (expanded) Icons.Rounded.Close else DanaFlowIcons.SmartToy,
                     contentDescription = "Asisten AI DanaFlow",
                     tint = PureWhite,
                     modifier = Modifier.size(26.dp)

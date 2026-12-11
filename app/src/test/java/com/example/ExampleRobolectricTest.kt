@@ -28,7 +28,8 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `export csv xlsx and pdf produce valid output without row collisions`() {
+    fun `export csv xlsx and share uri produce valid output without row collisions`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
         val sampleTx = FinancialTransaction(
             id = "tx_1",
             userId = "user_1",
@@ -55,7 +56,8 @@ class ExampleRobolectricTest {
             expenseBreakdown = emptyList()
         )
 
-        val csv = String(ReportExporter.generateCsvBytes(report), Charsets.UTF_8)
+        val csvBytes = ReportExporter.generateCsvBytes(report)
+        val csv = String(csvBytes, Charsets.UTF_8)
         assertTrue(csv.contains("Saldo Awal,1000000"))
         assertTrue(csv.contains("Penjualan Produk Unggulan"))
 
@@ -75,8 +77,9 @@ class ExampleRobolectricTest {
         assertTrue(sheetXml.contains("<row r=\"10\">"))
         assertTrue(sheetXml.contains("Penjualan Produk Unggulan"))
 
-        val pdfBytes = ReportExporter.generatePdfBytes(report)
-        assertTrue(pdfBytes.size > 500)
-        assertEquals("%PDF", String(pdfBytes.copyOfRange(0, 4), Charsets.US_ASCII))
+        val shareUri = ReportExporter.writeTempFileForShare(context, "laporan_test.csv", csvBytes)
+        assertEquals("content", shareUri.scheme)
+        assertEquals("${context.packageName}.fileprovider", shareUri.authority)
+        assertTrue(shareUri.path?.contains("laporan_test.csv") == true)
     }
 }

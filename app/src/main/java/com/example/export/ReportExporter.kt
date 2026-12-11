@@ -100,173 +100,176 @@ object ReportExporter {
 
     fun generatePdfBytes(report: ReportData): ByteArray {
         val doc = PdfDocument()
-        val pageWidth = 595 // A4 width in pt
-        val pageHeight = 842 // A4 height in pt
-        val margin = 36f
-        val contentWidth = pageWidth - margin * 2
+        try {
+            val pageWidth = 595 // A4 width in pt
+            val pageHeight = 842 // A4 height in pt
+            val margin = 36f
+            val contentWidth = pageWidth - margin * 2
 
-        val navyPaint = Paint().apply {
-            color = Color.rgb(2, 132, 199)
-            style = Paint.Style.FILL
-        }
-        val emeraldPaint = Paint().apply {
-            color = Color.rgb(5, 150, 105)
-            textSize = 11f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            isAntiAlias = true
-        }
-        val redPaint = Paint().apply {
-            color = Color.rgb(225, 29, 72)
-            textSize = 11f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            isAntiAlias = true
-        }
-        val titlePaint = Paint().apply {
-            color = Color.WHITE
-            textSize = 18f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            isAntiAlias = true
-        }
-        val subtitlePaint = Paint().apply {
-            color = Color.rgb(224, 242, 254)
-            textSize = 11f
-            isAntiAlias = true
-        }
-        val sectionPaint = Paint().apply {
-            color = Color.rgb(3, 105, 161)
-            textSize = 13f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            isAntiAlias = true
-        }
-        val bodyPaint = Paint().apply {
-            color = Color.rgb(30, 41, 59)
-            textSize = 9.5f
-            isAntiAlias = true
-        }
-        val boldBodyPaint = Paint().apply {
-            color = Color.rgb(15, 23, 42)
-            textSize = 9.5f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            isAntiAlias = true
-        }
-        val mutedPaint = Paint().apply {
-            color = Color.rgb(100, 116, 139)
-            textSize = 8.5f
-            isAntiAlias = true
-        }
-        val boxBgPaint = Paint().apply {
-            color = Color.rgb(241, 245, 249)
-            style = Paint.Style.FILL
-        }
-        val zebraPaint = Paint().apply {
-            color = Color.rgb(248, 250, 252)
-            style = Paint.Style.FILL
-        }
-        val linePaint = Paint().apply {
-            color = Color.rgb(226, 232, 240)
-            strokeWidth = 1f
-        }
-
-        var pageNumber = 1
-        var pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
-        var page = doc.startPage(pageInfo)
-        var canvas = page.canvas
-        var y = 0f
-
-        // Header banner
-        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 84f, navyPaint)
-        canvas.drawText("DanaFlow - Laporan Keuangan", margin, 36f, titlePaint)
-        canvas.drawText("Periode ${report.periodType.labelId}: ${report.periodTitle}", margin, 56f, subtitlePaint)
-        canvas.drawText(
-            "Dicetak: ${Formatters.formatDateTimeId(System.currentTimeMillis())}",
-            pageWidth - margin - 140f,
-            56f,
-            subtitlePaint
-        )
-        y = 104f
-
-        // Summary box
-        canvas.drawRoundRect(margin, y, pageWidth - margin, y + 76f, 8f, 8f, boxBgPaint)
-        val colW = contentWidth / 4f
-        canvas.drawText("Total Pemasukan", margin + 10f, y + 22f, mutedPaint)
-        canvas.drawText(Formatters.formatRupiah(report.totalIncome), margin + 10f, y + 42f, emeraldPaint)
-
-        canvas.drawText("Total Pengeluaran", margin + colW + 10f, y + 22f, mutedPaint)
-        canvas.drawText(Formatters.formatRupiah(report.totalExpense), margin + colW + 10f, y + 42f, redPaint)
-
-        canvas.drawText("Selisih / Laba", margin + colW * 2 + 10f, y + 22f, mutedPaint)
-        canvas.drawText(
-            Formatters.formatRupiah(report.netDifference),
-            margin + colW * 2 + 10f,
-            y + 42f,
-            if (report.netDifference >= 0) emeraldPaint else redPaint
-        )
-
-        canvas.drawText("Saldo Akhir", margin + colW * 3 + 10f, y + 22f, mutedPaint)
-        canvas.drawText(Formatters.formatRupiah(report.endingBalance), margin + colW * 3 + 10f, y + 42f, boldBodyPaint)
-        canvas.drawText(
-            "Saldo Awal: ${Formatters.formatRupiah(report.initialBalance)}  •  Total Transaksi: ${report.transactions.size}",
-            margin + 10f,
-            y + 63f,
-            mutedPaint
-        )
-
-        y += 98f
-        canvas.drawText("Rincian Transaksi", margin, y, sectionPaint)
-        y += 12f
-
-        fun drawTableHeader() {
-            canvas.drawRect(margin, y, pageWidth - margin, y + 22f, navyPaint)
-            val headerPaint = Paint().apply {
-                color = Color.WHITE
-                textSize = 9f
+            val navyPaint = Paint().apply {
+                color = Color.rgb(2, 132, 199)
+                style = Paint.Style.FILL
+            }
+            val emeraldPaint = Paint().apply {
+                color = Color.rgb(5, 150, 105)
+                textSize = 11f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 isAntiAlias = true
             }
-            canvas.drawText("Tanggal", margin + 6f, y + 14f, headerPaint)
-            canvas.drawText("Kategori", margin + 72f, y + 14f, headerPaint)
-            canvas.drawText("Keterangan", margin + 165f, y + 14f, headerPaint)
-            canvas.drawText("Metode", margin + 355f, y + 14f, headerPaint)
-            canvas.drawText("Nominal", margin + 430f, y + 14f, headerPaint)
-            y += 22f
-        }
-
-        drawTableHeader()
-
-        report.transactions.forEachIndexed { idx, tx ->
-            if (y > pageHeight - 52f) {
-                canvas.drawText("Halaman $pageNumber", pageWidth - margin - 60f, pageHeight - 20f, mutedPaint)
-                doc.finishPage(page)
-                pageNumber++
-                pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
-                page = doc.startPage(pageInfo)
-                canvas = page.canvas
-                y = 36f
-                drawTableHeader()
+            val redPaint = Paint().apply {
+                color = Color.rgb(225, 29, 72)
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            val titlePaint = Paint().apply {
+                color = Color.WHITE
+                textSize = 18f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            val subtitlePaint = Paint().apply {
+                color = Color.rgb(224, 242, 254)
+                textSize = 11f
+                isAntiAlias = true
+            }
+            val sectionPaint = Paint().apply {
+                color = Color.rgb(3, 105, 161)
+                textSize = 13f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            val bodyPaint = Paint().apply {
+                color = Color.rgb(30, 41, 59)
+                textSize = 9.5f
+                isAntiAlias = true
+            }
+            val boldBodyPaint = Paint().apply {
+                color = Color.rgb(15, 23, 42)
+                textSize = 9.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            val mutedPaint = Paint().apply {
+                color = Color.rgb(100, 116, 139)
+                textSize = 8.5f
+                isAntiAlias = true
+            }
+            val boxBgPaint = Paint().apply {
+                color = Color.rgb(241, 245, 249)
+                style = Paint.Style.FILL
+            }
+            val zebraPaint = Paint().apply {
+                color = Color.rgb(248, 250, 252)
+                style = Paint.Style.FILL
+            }
+            val linePaint = Paint().apply {
+                color = Color.rgb(226, 232, 240)
+                strokeWidth = 1f
             }
 
-            if (idx % 2 == 1) {
-                canvas.drawRect(margin, y, pageWidth - margin, y + 20f, zebraPaint)
+            var pageNumber = 1
+            var pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
+            var page = doc.startPage(pageInfo)
+            var canvas = page.canvas
+            var y = 0f
+
+            // Header banner
+            canvas.drawRect(0f, 0f, pageWidth.toFloat(), 84f, navyPaint)
+            canvas.drawText("DanaFlow - Laporan Keuangan", margin, 36f, titlePaint)
+            canvas.drawText("Periode ${report.periodType.labelId}: ${report.periodTitle}", margin, 56f, subtitlePaint)
+            canvas.drawText(
+                "Dicetak: ${Formatters.formatDateTimeId(System.currentTimeMillis())}",
+                pageWidth - margin - 140f,
+                56f,
+                subtitlePaint
+            )
+            y = 104f
+
+            // Summary box
+            canvas.drawRoundRect(margin, y, pageWidth - margin, y + 76f, 8f, 8f, boxBgPaint)
+            val colW = contentWidth / 4f
+            canvas.drawText("Total Pemasukan", margin + 10f, y + 22f, mutedPaint)
+            canvas.drawText(Formatters.formatRupiah(report.totalIncome), margin + 10f, y + 42f, emeraldPaint)
+
+            canvas.drawText("Total Pengeluaran", margin + colW + 10f, y + 22f, mutedPaint)
+            canvas.drawText(Formatters.formatRupiah(report.totalExpense), margin + colW + 10f, y + 42f, redPaint)
+
+            canvas.drawText("Selisih / Laba", margin + colW * 2 + 10f, y + 22f, mutedPaint)
+            canvas.drawText(
+                Formatters.formatRupiah(report.netDifference),
+                margin + colW * 2 + 10f,
+                y + 42f,
+                if (report.netDifference >= 0) emeraldPaint else redPaint
+            )
+
+            canvas.drawText("Saldo Akhir", margin + colW * 3 + 10f, y + 22f, mutedPaint)
+            canvas.drawText(Formatters.formatRupiah(report.endingBalance), margin + colW * 3 + 10f, y + 42f, boldBodyPaint)
+            canvas.drawText(
+                "Saldo Awal: ${Formatters.formatRupiah(report.initialBalance)}  •  Total Transaksi: ${report.transactions.size}",
+                margin + 10f,
+                y + 63f,
+                mutedPaint
+            )
+
+            y += 98f
+            canvas.drawText("Rincian Transaksi", margin, y, sectionPaint)
+            y += 12f
+
+            fun drawTableHeader() {
+                canvas.drawRect(margin, y, pageWidth - margin, y + 22f, navyPaint)
+                val headerPaint = Paint().apply {
+                    color = Color.WHITE
+                    textSize = 9f
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    isAntiAlias = true
+                }
+                canvas.drawText("Tanggal", margin + 6f, y + 14f, headerPaint)
+                canvas.drawText("Kategori", margin + 72f, y + 14f, headerPaint)
+                canvas.drawText("Keterangan", margin + 165f, y + 14f, headerPaint)
+                canvas.drawText("Metode", margin + 355f, y + 14f, headerPaint)
+                canvas.drawText("Nominal", margin + 430f, y + 14f, headerPaint)
+                y += 22f
             }
-            canvas.drawText(tx.dateFormatted, margin + 6f, y + 13f, bodyPaint)
-            canvas.drawText(tx.categoryName.take(15), margin + 72f, y + 13f, bodyPaint)
-            canvas.drawText(tx.description.take(30), margin + 165f, y + 13f, bodyPaint)
-            canvas.drawText(tx.paymentMethod.take(12), margin + 355f, y + 13f, bodyPaint)
-            val amountStr = Formatters.formatRupiahSigned(tx.amount, tx.transactionType == TransactionType.INCOME)
-            val amtPaint = if (tx.transactionType == TransactionType.INCOME) emeraldPaint else redPaint
-            amtPaint.textSize = 9f
-            canvas.drawText(amountStr, margin + 430f, y + 13f, amtPaint)
-            canvas.drawLine(margin, y + 20f, pageWidth - margin, y + 20f, linePaint)
-            y += 20f
+
+            drawTableHeader()
+
+            report.transactions.forEachIndexed { idx, tx ->
+                if (y > pageHeight - 52f) {
+                    canvas.drawText("Halaman $pageNumber", pageWidth - margin - 60f, pageHeight - 20f, mutedPaint)
+                    doc.finishPage(page)
+                    pageNumber++
+                    pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create()
+                    page = doc.startPage(pageInfo)
+                    canvas = page.canvas
+                    y = 36f
+                    drawTableHeader()
+                }
+
+                if (idx % 2 == 1) {
+                    canvas.drawRect(margin, y, pageWidth - margin, y + 20f, zebraPaint)
+                }
+                canvas.drawText(tx.dateFormatted, margin + 6f, y + 13f, bodyPaint)
+                canvas.drawText(tx.categoryName.take(15), margin + 72f, y + 13f, bodyPaint)
+                canvas.drawText(tx.description.take(30), margin + 165f, y + 13f, bodyPaint)
+                canvas.drawText(tx.paymentMethod.take(12), margin + 355f, y + 13f, bodyPaint)
+                val amountStr = Formatters.formatRupiahSigned(tx.amount, tx.transactionType == TransactionType.INCOME)
+                val amtPaint = if (tx.transactionType == TransactionType.INCOME) emeraldPaint else redPaint
+                amtPaint.textSize = 9f
+                canvas.drawText(amountStr, margin + 430f, y + 13f, amtPaint)
+                canvas.drawLine(margin, y + 20f, pageWidth - margin, y + 20f, linePaint)
+                y += 20f
+            }
+
+            canvas.drawText("Halaman $pageNumber", pageWidth - margin - 60f, pageHeight - 20f, mutedPaint)
+            doc.finishPage(page)
+
+            val out = ByteArrayOutputStream()
+            doc.writeTo(out)
+            return out.toByteArray()
+        } finally {
+            doc.close()
         }
-
-        canvas.drawText("Halaman $pageNumber", pageWidth - margin - 60f, pageHeight - 20f, mutedPaint)
-        doc.finishPage(page)
-
-        val out = ByteArrayOutputStream()
-        doc.writeTo(out)
-        doc.close()
-        return out.toByteArray()
     }
 
     /**

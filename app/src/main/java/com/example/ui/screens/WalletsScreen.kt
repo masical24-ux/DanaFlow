@@ -24,12 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -65,6 +63,7 @@ import com.example.data.model.WalletTransfer
 import com.example.data.model.WalletType
 import com.example.ui.WalletStatus
 import com.example.ui.components.CategoryVisuals
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.PureWhite
@@ -174,7 +173,7 @@ fun WalletsScreen(
                                     .testTag("open_transfer_dialog_button"),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(DanaFlowIcons.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Transfer Saldo", maxLines = 1, softWrap = false)
                             }
@@ -362,7 +361,7 @@ fun WalletsScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Rounded.SwapHoriz,
+                                    DanaFlowIcons.SwapHoriz,
                                     contentDescription = "Transfer",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)

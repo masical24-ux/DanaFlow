@@ -18,24 +18,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -76,6 +71,7 @@ import com.example.data.model.TransactionType
 import com.example.ui.IncomeFundStatus
 import com.example.ui.WalletStatus
 import com.example.ui.components.CategoryVisuals
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.PureWhite
@@ -150,15 +146,24 @@ fun AddEditTransactionScreen(
         mutableStateOf(editingTransaction?.amount?.toString().orEmpty())
     }
     var paymentMethod by remember(editingTransaction) {
-        mutableStateOf(editingTransaction?.paymentMethod ?: "Cash")
+        val raw = editingTransaction?.paymentMethod ?: "Cash"
+        mutableStateOf(if (raw in PaymentMethods.defaultMethods) raw else "Lainnya")
     }
-    var selectedWalletId by remember(editingTransaction, walletStatuses) {
+    var selectedWalletId by remember(editingTransaction) {
         mutableStateOf(
             editingTransaction?.walletId?.takeIf { it.isNotBlank() }
                 ?: walletStatuses.firstOrNull()?.wallet?.id
         )
     }
-    var customPaymentMethod by remember { mutableStateOf("") }
+    LaunchedEffect(walletStatuses) {
+        if (selectedWalletId.isNullOrBlank() && walletStatuses.isNotEmpty()) {
+            selectedWalletId = walletStatuses.first().wallet.id
+        }
+    }
+    var customPaymentMethod by remember(editingTransaction) {
+        val raw = editingTransaction?.paymentMethod.orEmpty()
+        mutableStateOf(if (raw.isNotBlank() && raw !in PaymentMethods.defaultMethods) raw else "")
+    }
     var notes by remember(editingTransaction) {
         mutableStateOf(editingTransaction?.notes.orEmpty())
     }
@@ -172,10 +177,8 @@ fun AddEditTransactionScreen(
     var validationError by remember { mutableStateOf<String?>(null) }
     var duplicateMatches by remember { mutableStateOf<List<DuplicateMatchResult>>(emptyList()) }
 
-    val selectedMonthLocked = remember(dateEpochMillis) { isDateLocked(dateEpochMillis) }
-    val originalMonthLocked = remember(editingTransaction) {
-        editingTransaction != null && isDateLocked(editingTransaction.dateEpochMillis)
-    }
+    val selectedMonthLocked = isDateLocked(dateEpochMillis)
+    val originalMonthLocked = editingTransaction != null && isDateLocked(editingTransaction.dateEpochMillis)
     val anyLockBlocked = selectedMonthLocked || originalMonthLocked
 
     val availableIncomeSources = remember(incomeFundStatuses, editingTransaction) {
@@ -267,7 +270,7 @@ fun AddEditTransactionScreen(
                         .testTag("add_shortcut_scan_nota"),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(DanaFlowIcons.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Scan Nota AI", maxLines = 1, softWrap = false)
                 }
@@ -278,7 +281,7 @@ fun AddEditTransactionScreen(
                         .testTag("add_shortcut_wa_voice"),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(DanaFlowIcons.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("WA / Suara AI", maxLines = 1, softWrap = false)
                 }
@@ -327,7 +330,7 @@ fun AddEditTransactionScreen(
             ) {
                 TypeToggleButton(
                     label = "Pemasukan",
-                    icon = Icons.Rounded.ArrowDownward,
+                    icon = DanaFlowIcons.ArrowDownward,
                     selected = selectedType == TransactionType.INCOME,
                     activeColor = financeColors.income,
                     onClick = { selectedType = TransactionType.INCOME },
@@ -337,7 +340,7 @@ fun AddEditTransactionScreen(
                 )
                 TypeToggleButton(
                     label = "Pengeluaran",
-                    icon = Icons.Rounded.ArrowUpward,
+                    icon = DanaFlowIcons.ArrowUpward,
                     selected = selectedType == TransactionType.EXPENSE,
                     activeColor = financeColors.expense,
                     onClick = { selectedType = TransactionType.EXPENSE },
@@ -438,7 +441,7 @@ fun AddEditTransactionScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Rounded.AccountBalanceWallet,
+                            imageVector = DanaFlowIcons.AccountBalanceWallet,
                             contentDescription = "Sumber Dana Pemasukan",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
@@ -460,45 +463,49 @@ fun AddEditTransactionScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Surface(
-                            onClick = { selectedSourceIncomeId = null },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selectedSourceIncomeId == null) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            },
-                            border = BorderStroke(
-                                width = if (selectedSourceIncomeId == null) 1.5.dp else 1.dp,
+                        item(key = "source_income_general") {
+                            Surface(
+                                onClick = { selectedSourceIncomeId = null },
+                                shape = RoundedCornerShape(14.dp),
                                 color = if (selectedSourceIncomeId == null) {
-                                    MaterialTheme.colorScheme.primary
+                                    MaterialTheme.colorScheme.primaryContainer
                                 } else {
-                                    financeColors.cardBorder
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                },
+                                border = BorderStroke(
+                                    width = if (selectedSourceIncomeId == null) 1.5.dp else 1.dp,
+                                    color = if (selectedSourceIncomeId == null) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        financeColors.cardBorder
+                                    }
+                                ),
+                                modifier = Modifier.testTag("source_income_general")
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = "Saldo Umum",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Semua saldo tersedia",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
-                            ),
-                            modifier = Modifier.testTag("source_income_general")
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                                Text(
-                                    text = "Saldo Umum",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Semua saldo tersedia",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
                         }
 
-                        availableIncomeSources.forEach { src ->
+                        items(
+                            items = availableIncomeSources,
+                            key = { it.incomeTransaction.id },
+                            contentType = { "income_source" }
+                        ) { src ->
                             val isSelected = selectedSourceIncomeId == src.incomeTransaction.id
                             Surface(
                                 onClick = { selectedSourceIncomeId = src.incomeTransaction.id },
@@ -598,7 +605,7 @@ fun AddEditTransactionScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        imageVector = Icons.Rounded.CalendarToday,
+                        imageVector = DanaFlowIcons.CalendarToday,
                         contentDescription = "Tanggal Transaksi",
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -1030,7 +1037,7 @@ fun AddEditTransactionScreen(
         val firstMatch = duplicateMatches.first()
         AlertDialog(
             onDismissRequest = { duplicateMatches = emptyList() },
-            icon = { Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = financeColors.warning) },
+            icon = { Icon(DanaFlowIcons.WarningAmber, contentDescription = null, tint = financeColors.warning) },
             title = { Text("Terdeteksi Transaksi Ganda") },
             text = {
                 Text(

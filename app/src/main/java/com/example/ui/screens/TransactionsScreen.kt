@@ -19,13 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.FilterAltOff
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -58,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.FinancialTransaction
 import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.TransactionFilterState
 import com.example.ui.TransactionSortOrder
 import com.example.ui.TransactionTypeFilter
@@ -179,7 +175,7 @@ fun TransactionsScreen(
                     onClick = { showDatePicker = true },
                     shape = RoundedCornerShape(14.dp),
                     leadingIcon = {
-                        Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(DanaFlowIcons.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
                     label = {
                         Text(
@@ -196,7 +192,7 @@ fun TransactionsScreen(
                     onClick = { showMonthYearDialog = true },
                     shape = RoundedCornerShape(14.dp),
                     leadingIcon = {
-                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(DanaFlowIcons.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
                     },
                     label = {
                         val label = when {
@@ -217,7 +213,7 @@ fun TransactionsScreen(
                         onClick = { showCategoryMenu = true },
                         shape = RoundedCornerShape(14.dp),
                         leadingIcon = {
-                            Icon(Icons.Rounded.Category, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(DanaFlowIcons.Category, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
                         label = { Text(selectedCatName ?: "Kategori", maxLines = 1, softWrap = false) }
                     )
@@ -251,7 +247,7 @@ fun TransactionsScreen(
                         onClick = { showSortMenu = true },
                         shape = RoundedCornerShape(14.dp),
                         leadingIcon = {
-                            Icon(Icons.Rounded.SwapVert, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(DanaFlowIcons.SwapVert, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
                         label = { Text(filterState.sortOrder.labelId, maxLines = 1, softWrap = false) },
                         colors = FilterChipDefaults.filterChipColors()
@@ -278,7 +274,7 @@ fun TransactionsScreen(
                         onClick = onClearFilters,
                         shape = RoundedCornerShape(14.dp),
                         leadingIcon = {
-                            Icon(Icons.Rounded.FilterAltOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(DanaFlowIcons.FilterAltOff, contentDescription = null, modifier = Modifier.size(16.dp))
                         },
                         label = { Text("Reset", maxLines = 1, softWrap = false) }
                     )
@@ -420,7 +416,7 @@ fun TransactionsScreen(
     }
 
     if (showMonthYearDialog) {
-        val nowCal = Calendar.getInstance()
+        val nowCal = remember { Calendar.getInstance() }
         var selectedYear by remember { mutableIntStateOf(filterState.filterYear ?: nowCal.get(Calendar.YEAR)) }
         var selectedMonth by remember {
             mutableIntStateOf(filterState.filterMonthZeroBased ?: nowCal.get(Calendar.MONTH))
@@ -428,8 +424,8 @@ fun TransactionsScreen(
         var allMonthsInYear by remember {
             mutableStateOf(filterState.filterMonthZeroBased == null && filterState.filterYear != null)
         }
-        val currentYear = nowCal.get(Calendar.YEAR)
-        val years = ((currentYear - 4)..(currentYear + 1)).toList()
+        val currentYear = remember(nowCal) { nowCal.get(Calendar.YEAR) }
+        val years = remember(currentYear) { ((currentYear - 4)..(currentYear + 1)).toList() }
 
         AlertDialog(
             onDismissRequest = { showMonthYearDialog = false },

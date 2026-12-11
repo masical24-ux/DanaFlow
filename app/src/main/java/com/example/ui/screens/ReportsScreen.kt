@@ -7,7 +7,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,22 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.TrendingUp
-import androidx.compose.material.icons.rounded.Autorenew
-import androidx.compose.material.icons.rounded.CalendarToday
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.NorthEast
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.TableView
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -59,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +58,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -85,6 +76,7 @@ import com.example.export.ReportPeriod
 import com.example.ui.components.AnalyticsDonutChart
 import com.example.ui.components.AnalyticsMultiBarChart
 import com.example.ui.components.CategoryVisuals
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.components.IncomeExpenseComparisonBar
 import com.example.ui.components.MiniBarSparkline
 import com.example.ui.components.MiniDotGridSparkline
@@ -93,6 +85,9 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.PureWhite
 import com.example.util.Formatters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class ReportAnalyticsTab(val label: String) {
     OVERVIEW("Ringkasan"),
@@ -149,6 +144,7 @@ fun ReportsScreen(
 ) {
     val context = LocalContext.current
     val financeColors = LocalFinanceColors.current
+    val coroutineScope = rememberCoroutineScope()
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
 
     var activeTab by remember { mutableStateOf(ReportAnalyticsTab.OVERVIEW) }
@@ -158,6 +154,7 @@ fun ReportsScreen(
 
     var pendingExportFormat by remember { mutableStateOf<ExportFormat?>(null) }
     var pendingSaveBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var isExporting by remember { mutableStateOf(false) }
 
     val saveDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
@@ -165,13 +162,24 @@ fun ReportsScreen(
         val bytes = pendingSaveBytes
         pendingSaveBytes = null
         if (uri != null && bytes != null) {
-            try {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(bytes)
+            coroutineScope.launch {
+                isExporting = true
+                val errMsg = withContext(Dispatchers.IO) {
+                    try {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(bytes)
+                        }
+                        null
+                    } catch (e: Exception) {
+                        e.localizedMessage ?: "Kesalahan I/O"
+                    }
                 }
-                onNotify("Laporan berhasil disimpan ke perangkat Anda", false)
-            } catch (e: Exception) {
-                onNotify("Gagal menyimpan file: ${e.localizedMessage}", true)
+                isExporting = false
+                if (errMsg == null) {
+                    onNotify("Laporan berhasil disimpan ke perangkat Anda", false)
+                } else {
+                    onNotify("Gagal menyimpan file: $errMsg", true)
+                }
             }
         }
     }
@@ -187,7 +195,7 @@ fun ReportsScreen(
         return "DanaFlow_${selectedPeriod.labelId}_$safePeriod.${format.extension}"
     }
 
-    val isDark = isSystemInDarkTheme() && MaterialTheme.colorScheme.background.red < 0.2f
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val screenBg = if (isDark) MaterialTheme.colorScheme.background else Color(0xFFF6F5FB)
     val indigoAccent = Color(0xFF6366F1)
 
@@ -248,7 +256,7 @@ fun ReportsScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.CalendarToday,
+                            imageVector = DanaFlowIcons.CalendarToday,
                             contentDescription = "Pilih Periode Laporan",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(19.dp)
@@ -333,7 +341,7 @@ fun ReportsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.FilterList,
+                                        imageVector = DanaFlowIcons.FilterList,
                                         contentDescription = "Ubah Periode",
                                         modifier = Modifier.size(16.dp),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -421,7 +429,7 @@ fun ReportsScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                                            imageVector = DanaFlowIcons.TrendingUp,
                                             contentDescription = "Pemasukan",
                                             tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(16.dp)
@@ -473,7 +481,7 @@ fun ReportsScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
+                                            imageVector = DanaFlowIcons.TrendingUp,
                                             contentDescription = "Pengeluaran",
                                             tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(16.dp)
@@ -538,7 +546,7 @@ fun ReportsScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Savings,
+                                        imageVector = DanaFlowIcons.Savings,
                                         contentDescription = "Tersimpan",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(18.dp)
@@ -795,7 +803,7 @@ fun ReportsScreen(
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Icon(
-                                    imageVector = Icons.Rounded.NorthEast,
+                                    imageVector = DanaFlowIcons.NorthEast,
                                     contentDescription = "Lihat Detail",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
@@ -919,7 +927,7 @@ fun ReportsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.Flag, contentDescription = null, tint = financeColors.income)
+                                    Icon(DanaFlowIcons.Flag, contentDescription = null, tint = financeColors.income)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Target Tabungan (${savingsGoals.size})",
@@ -972,14 +980,14 @@ fun ReportsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.Autorenew, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Icon(DanaFlowIcons.Autorenew, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Tagihan & Jadwal (${activeRules.size} aktif)",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                     )
                                 }
-                                Icon(Icons.Rounded.NorthEast, contentDescription = "Kelola", modifier = Modifier.size(18.dp))
+                                Icon(DanaFlowIcons.NorthEast, contentDescription = "Kelola", modifier = Modifier.size(18.dp))
                             }
                             Text(
                                 text = "Pemasukan rutin: ${Formatters.formatRupiah(totalScheduledIn)} • Tagihan rutin: ${Formatters.formatRupiah(totalScheduledOut)}",
@@ -1064,26 +1072,44 @@ fun ReportsScreen(
 
     pendingExportFormat?.let { format ->
         AlertDialog(
-            onDismissRequest = { pendingExportFormat = null },
+            onDismissRequest = { if (!isExporting) pendingExportFormat = null },
             title = { Text("Ekspor ${format.label}") },
             text = {
-                Text("Pilih cara mengunduh laporan periode ${reportData.periodTitle} (${reportData.transactions.size} transaksi).")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pilih cara mengunduh laporan periode ${reportData.periodTitle} (${reportData.transactions.size} transaksi).")
+                    if (isExporting) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Menyiapkan file...", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
+                    enabled = !isExporting,
                     onClick = {
-                        try {
-                            val bytes = buildBytes(format)
-                            pendingSaveBytes = bytes
-                            pendingExportFormat = null
-                            saveDocumentLauncher.launch(suggestedFileName(format))
-                        } catch (e: Exception) {
-                            pendingExportFormat = null
-                            onNotify("Gagal membuat file: ${e.localizedMessage}", true)
+                        coroutineScope.launch {
+                            isExporting = true
+                            val result = runCatching {
+                                withContext(Dispatchers.Default) { buildBytes(format) }
+                            }
+                            isExporting = false
+                            result.onSuccess { bytes ->
+                                pendingSaveBytes = bytes
+                                pendingExportFormat = null
+                                saveDocumentLauncher.launch(suggestedFileName(format))
+                            }.onFailure { e ->
+                                pendingExportFormat = null
+                                onNotify("Gagal membuat file: ${e.localizedMessage}", true)
+                            }
                         }
                     }
                 ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(DanaFlowIcons.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Simpan File")
                 }
@@ -1091,22 +1117,30 @@ fun ReportsScreen(
             dismissButton = {
                 Row {
                     OutlinedButton(
+                        enabled = !isExporting,
                         onClick = {
-                            try {
-                                val bytes = buildBytes(format)
-                                val fileName = suggestedFileName(format)
-                                val uri = ReportExporter.writeTempFileForShare(context, fileName, bytes)
-                                pendingExportFormat = null
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = format.mimeType
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    putExtra(Intent.EXTRA_SUBJECT, "Laporan Keuangan DanaFlow - ${reportData.periodTitle}")
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            coroutineScope.launch {
+                                isExporting = true
+                                val result = runCatching {
+                                    val bytes = withContext(Dispatchers.Default) { buildBytes(format) }
+                                    val fileName = suggestedFileName(format)
+                                    withContext(Dispatchers.IO) {
+                                        ReportExporter.writeTempFileForShare(context, fileName, bytes)
+                                    }
                                 }
-                                context.startActivity(Intent.createChooser(shareIntent, "Bagikan Laporan"))
-                            } catch (e: Exception) {
+                                isExporting = false
                                 pendingExportFormat = null
-                                onNotify("Gagal membagikan file: ${e.localizedMessage}", true)
+                                result.onSuccess { uri ->
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = format.mimeType
+                                        putExtra(Intent.EXTRA_STREAM, uri)
+                                        putExtra(Intent.EXTRA_SUBJECT, "Laporan Keuangan DanaFlow - ${reportData.periodTitle}")
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Bagikan Laporan"))
+                                }.onFailure { e ->
+                                    onNotify("Gagal membagikan file: ${e.localizedMessage}", true)
+                                }
                             }
                         }
                     ) {
@@ -1114,7 +1148,7 @@ fun ReportsScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Bagikan")
                     }
-                    TextButton(onClick = { pendingExportFormat = null }) {
+                    TextButton(enabled = !isExporting, onClick = { pendingExportFormat = null }) {
                         Text("Batal")
                     }
                 }
@@ -1263,7 +1297,7 @@ private fun ExportReportCard(
             ) {
                 ExportButton(
                     label = "Excel",
-                    icon = Icons.Rounded.TableView,
+                    icon = DanaFlowIcons.TableView,
                     color = financeColors.income,
                     onClick = { onExport(ExportFormat.EXCEL) },
                     modifier = Modifier
@@ -1272,7 +1306,7 @@ private fun ExportReportCard(
                 )
                 ExportButton(
                     label = "PDF",
-                    icon = Icons.Rounded.PictureAsPdf,
+                    icon = DanaFlowIcons.PictureAsPdf,
                     color = financeColors.expense,
                     onClick = { onExport(ExportFormat.PDF) },
                     modifier = Modifier
@@ -1281,7 +1315,7 @@ private fun ExportReportCard(
                 )
                 ExportButton(
                     label = "CSV",
-                    icon = Icons.Rounded.Description,
+                    icon = DanaFlowIcons.Description,
                     color = MaterialTheme.colorScheme.primary,
                     onClick = { onExport(ExportFormat.CSV) },
                     modifier = Modifier

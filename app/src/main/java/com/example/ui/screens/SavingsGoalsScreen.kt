@@ -26,13 +26,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,6 +64,7 @@ import com.example.data.model.SavingsEntry
 import com.example.data.model.SavingsEntryType
 import com.example.data.model.SavingsGoal
 import com.example.ui.components.CategoryVisuals
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.theme.Emerald500
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
@@ -251,7 +247,7 @@ fun SavingsGoalsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Savings,
+                            imageVector = DanaFlowIcons.Savings,
                             contentDescription = null,
                             tint = financeColors.income,
                             modifier = Modifier.size(42.dp)
@@ -319,7 +315,7 @@ fun SavingsGoalsScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isDeposit) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
+                                imageVector = if (isDeposit) DanaFlowIcons.ArrowDownward else DanaFlowIcons.ArrowUpward,
                                 contentDescription = entry.entryTypeEnum.labelId,
                                 tint = tint,
                                 modifier = Modifier.size(18.dp)
@@ -458,7 +454,7 @@ private fun SavingsGoalCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Flag,
+                            imageVector = DanaFlowIcons.Flag,
                             contentDescription = goal.title,
                             tint = accent,
                             modifier = Modifier.size(21.dp)
@@ -578,7 +574,7 @@ private fun SavingsGoalCard(
                         contentColor = PureWhite
                     )
                 ) {
-                    Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Icon(DanaFlowIcons.ArrowDownward, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Setor", maxLines = 1, softWrap = false)
                 }
@@ -593,7 +589,7 @@ private fun SavingsGoalCard(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = financeColors.expense),
                     border = BorderStroke(1.dp, financeColors.expense.copy(alpha = 0.55f))
                 ) {
-                    Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Icon(DanaFlowIcons.ArrowUpward, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Tarik", maxLines = 1, softWrap = false)
                 }
@@ -684,7 +680,7 @@ private fun SavingsGoalEditorDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(DanaFlowIcons.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Tenggat: ${Formatters.formatDateId(deadlineMillis)}", style = MaterialTheme.typography.bodyMedium)
                         }

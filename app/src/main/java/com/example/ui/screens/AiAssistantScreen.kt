@@ -41,21 +41,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SmartToy
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,8 +70,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -106,12 +98,15 @@ import com.example.data.model.TransactionType
 import com.example.data.model.Wallet
 import com.example.data.sheets.BotWaCommandRow
 import com.example.ui.SmartAlertsSummary
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.PureWhite
 import com.example.util.DuplicateMatchResult
 import com.example.util.Formatters
 import com.example.util.WhatsAppBotHelper
 import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 private val QUICK_QUESTIONS = listOf(
     "Berapa pengeluaran saya minggu ini?",
@@ -280,7 +275,7 @@ fun AiAssistantScreen(
             }
             if (selectedTab == 0 && chatMessages.isNotEmpty()) {
                 IconButton(onClick = onClearChat) {
-                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "Bersihkan Obrolan")
+                    Icon(DanaFlowIcons.DeleteSweep, contentDescription = "Bersihkan Obrolan")
                 }
             }
         }
@@ -296,21 +291,21 @@ fun AiAssistantScreen(
             FilterChip(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                leadingIcon = { Icon(Icons.Rounded.SmartToy, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                leadingIcon = { Icon(DanaFlowIcons.SmartToy, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 label = { Text("Tanya AI & WA", maxLines = 1, softWrap = false) },
                 modifier = Modifier.testTag("ai_tab_chat")
             )
             FilterChip(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                leadingIcon = { Icon(DanaFlowIcons.Chat, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 label = { Text("Bot WA & Suara", maxLines = 1, softWrap = false) },
                 modifier = Modifier.testTag("ai_tab_whatsapp_voice")
             )
             FilterChip(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                leadingIcon = { Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                leadingIcon = { Icon(DanaFlowIcons.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 label = { Text("Scan Foto Nota", maxLines = 1, softWrap = false) },
                 modifier = Modifier.testTag("ai_tab_receipt")
             )
@@ -445,11 +440,27 @@ private fun AiChatTabContent(
     val financeColors = LocalFinanceColors.current
     val listState = rememberLazyListState()
 
-    LaunchedEffect(chatMessages.size, streamingReply) {
-        val targetIndex = (chatMessages.size + if (streamingReply != null) 1 else 0).coerceAtLeast(0)
+    val isStreaming = streamingReply != null
+    val currentStreamingReply by rememberUpdatedState(streamingReply)
+    val currentChatSize by rememberUpdatedState(chatMessages.size)
+
+    LaunchedEffect(chatMessages.size, isStreaming) {
+        val targetIndex = (chatMessages.size + if (isStreaming) 1 else 0).coerceAtLeast(0)
         if (targetIndex > 0) {
             listState.animateScrollToItem(targetIndex)
         }
+    }
+
+    LaunchedEffect(isStreaming) {
+        if (!isStreaming) return@LaunchedEffect
+        snapshotFlow { currentStreamingReply?.length ?: 0 }
+            .collectLatest { len ->
+                if (len > 0) {
+                    delay(180L)
+                    val targetIndex = (currentChatSize + 1).coerceAtLeast(0)
+                    listState.scrollToItem(targetIndex)
+                }
+            }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -477,7 +488,7 @@ private fun AiChatTabContent(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Icon(
-                                    Icons.Rounded.AutoAwesome,
+                                    DanaFlowIcons.AutoAwesome,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
@@ -801,7 +812,7 @@ private fun WhatsappAndVoiceInputTab(
                             .testTag("ai_voice_input_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(DanaFlowIcons.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Ucapkan", maxLines = 1, softWrap = false)
                     }
@@ -817,7 +828,7 @@ private fun WhatsappAndVoiceInputTab(
                         if (parseBusy) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), color = PureWhite, strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(DanaFlowIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Jalankan AI", maxLines = 1, softWrap = false)
                         }
@@ -929,7 +940,7 @@ private fun WhatsappAndVoiceInputTab(
                         .fillMaxWidth()
                         .testTag("ai_open_wa_bot_guide_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(DanaFlowIcons.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Lihat Cara Integrasi Bot WA Gratis", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -1044,7 +1055,7 @@ private fun ReceiptScanTab(
                             .testTag("ai_camera_receipt_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(DanaFlowIcons.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Foto Nota", maxLines = 1, softWrap = false)
                     }
@@ -1057,7 +1068,7 @@ private fun ReceiptScanTab(
                             .testTag("ai_gallery_receipt_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(DanaFlowIcons.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Galeri", maxLines = 1, softWrap = false)
                     }
@@ -1106,7 +1117,7 @@ private fun ReceiptScanTab(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(DanaFlowIcons.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Baca Ulang Foto Nota Ini")
                         }
@@ -1174,7 +1185,7 @@ private fun AiTransactionConfirmationDialog(
         }
     }
 
-    val periodLocked = remember(dateMillis) { isDateLocked(dateMillis) }
+    val periodLocked = isDateLocked(dateMillis)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1411,7 +1422,7 @@ private fun AiTransactionConfirmationDialog(
         val firstMatch = duplicateMatches.first()
         AlertDialog(
             onDismissRequest = { duplicateMatches = emptyList() },
-            icon = { Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = financeColors.warning) },
+            icon = { Icon(DanaFlowIcons.WarningAmber, contentDescription = null, tint = financeColors.warning) },
             title = { Text("Terdeteksi Transaksi Ganda") },
             text = {
                 Text(

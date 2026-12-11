@@ -27,8 +27,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -60,6 +58,7 @@ import com.example.data.model.TransactionCategory
 import com.example.data.model.TransactionType
 import com.example.data.model.WalletTransfer
 import com.example.ui.FinanceComputations
+import com.example.ui.components.DanaFlowIcons
 import com.example.ui.components.TransactionCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalFinanceColors
@@ -382,7 +381,7 @@ fun FinancialCalendarScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(
-                                imageVector = if (isMonthLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                imageVector = if (isMonthLocked) Icons.Rounded.Lock else DanaFlowIcons.LockOpen,
                                 contentDescription = null,
                                 tint = if (isMonthLocked) financeColors.warning else financeColors.income,
                                 modifier = Modifier.size(20.dp)
@@ -547,7 +546,7 @@ fun FinancialCalendarScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(DanaFlowIcons.SwapHoriz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
@@ -582,7 +581,7 @@ fun FinancialCalendarScreen(
             shape = RoundedCornerShape(24.dp),
             icon = {
                 Icon(
-                    imageVector = if (isMonthLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                    imageVector = if (isMonthLocked) DanaFlowIcons.LockOpen else Icons.Rounded.Lock,
                     contentDescription = null,
                     tint = financeColors.warning
                 )
