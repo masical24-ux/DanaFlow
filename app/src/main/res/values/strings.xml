@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">DanaFlow</string>
+    <string name="app_subtitle">Sistem Pencatatan Keuangan Digital</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_transactions">Transaksi</string>
+    <string name="nav_add">Tambah</string>
+    <string name="nav_reports">Laporan</string>
+    <string name="nav_settings">Pengaturan</string>
+    <string name="sign_in_google">Masuk dengan Google</string>
+</resources>

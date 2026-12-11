@@ -1,0 +1,204 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and Google Spreadsheet connection settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "username": { "type": "string", "description": "User handle / username." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "email": { "type": "string", "description": "User email address." },
+        "initialBalance": { "type": "integer", "description": "Optional starting balance in Rupiah (>= 0)." },
+        "spreadsheetUrl": { "type": "string", "description": "Optional Google Spreadsheet URL." },
+        "spreadsheetId": { "type": "string", "description": "Optional extracted Google Spreadsheet ID." },
+        "sheetName": { "type": "string", "description": "Target sheet tab name." },
+        "appsScriptUrl": { "type": "string", "description": "Optional Google Apps Script Web App URL for two-way sync." },
+        "autoSyncEnabled": { "type": "boolean", "description": "Whether automatic Google Sheets sync is enabled." },
+        "lastSyncedAt": { "type": "string", "description": "Formatted timestamp of the last successful sync." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "displayName", "email", "autoSyncEnabled", "createdAt", "updatedAt"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "An income or expense transaction belonging to a specific user, with optional income fund source link.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "dateEpochMillis": { "type": "integer", "description": "Transaction date in epoch milliseconds." },
+        "dateFormatted": { "type": "string", "description": "Indonesian formatted date DD/MM/YYYY." },
+        "type": { "type": "string", "enum": ["INCOME", "EXPENSE"], "description": "Transaction type." },
+        "categoryId": { "type": "string", "description": "Category ID." },
+        "categoryName": { "type": "string", "description": "Category display name." },
+        "description": { "type": "string", "description": "Transaction description." },
+        "amount": { "type": "integer", "description": "Amount in Indonesian Rupiah (> 0)." },
+        "paymentMethod": { "type": "string", "description": "Payment method (Cash, Transfer, QRIS, etc.)." },
+        "notes": { "type": "string", "description": "Optional additional notes." },
+        "sourceIncomeId": { "type": "string", "description": "Optional ID of an INCOME transaction funding this expense." },
+        "sourceIncomeLabel": { "type": "string", "description": "Optional label of the INCOME fund source." },
+        "syncStatus": { "type": "string", "enum": ["SYNCED", "PENDING", "LOCAL_ONLY", "ERROR"], "description": "Google Sheets sync state." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "dateEpochMillis",
+        "dateFormatted",
+        "type",
+        "categoryId",
+        "categoryName",
+        "description",
+        "amount",
+        "paymentMethod",
+        "syncStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TransactionCategory": {
+      "title": "TransactionCategory",
+      "description": "Custom or default transaction category owned by a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "name": { "type": "string", "description": "Category name." },
+        "type": { "type": "string", "enum": ["INCOME", "EXPENSE"], "description": "INCOME or EXPENSE." },
+        "iconKey": { "type": "string", "description": "Icon identifier key." },
+        "colorHex": { "type": "string", "description": "Hex color string for visual badge." },
+        "defaultCategory": { "type": "boolean", "description": "Whether this is a seeded default category." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())." }
+      },
+      "required": ["userId", "name", "type", "iconKey", "colorHex", "defaultCategory", "createdAt", "updatedAt"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "User savings target with goal nominal, deadline, and current accumulated amount.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Savings goal title." },
+        "targetAmount": { "type": "integer", "description": "Target nominal in Rupiah (> 0)." },
+        "currentAmount": { "type": "integer", "description": "Current accumulated savings in Rupiah (>= 0)." },
+        "deadlineEpochMillis": { "type": "integer", "description": "Target deadline in epoch milliseconds." },
+        "deadlineFormatted": { "type": "string", "description": "Deadline formatted DD/MM/YYYY." },
+        "iconKey": { "type": "string", "description": "Icon identifier key." },
+        "colorHex": { "type": "string", "description": "Hex accent color." },
+        "notes": { "type": "string", "description": "Optional goal notes." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "title",
+        "targetAmount",
+        "currentAmount",
+        "deadlineEpochMillis",
+        "deadlineFormatted",
+        "iconKey",
+        "colorHex",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavingsEntry": {
+      "title": "SavingsEntry",
+      "description": "Deposit or withdrawal record for a specific savings goal.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "goalId": { "type": "string", "description": "SavingsGoal document ID." },
+        "goalTitle": { "type": "string", "description": "SavingsGoal title snapshot." },
+        "entryType": { "type": "string", "enum": ["DEPOSIT", "WITHDRAWAL"], "description": "Deposit or withdrawal." },
+        "amount": { "type": "integer", "description": "Nominal in Rupiah (> 0)." },
+        "dateEpochMillis": { "type": "integer", "description": "Entry date in epoch milliseconds." },
+        "dateFormatted": { "type": "string", "description": "Formatted date DD/MM/YYYY." },
+        "note": { "type": "string", "description": "Optional note." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "goalId",
+        "goalTitle",
+        "entryType",
+        "amount",
+        "dateEpochMillis",
+        "dateFormatted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RecurringTransaction": {
+      "title": "RecurringTransaction",
+      "description": "Automated recurring transaction schedule and reminder rule owned by a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "title": { "type": "string", "description": "Schedule title (e.g., Gaji bulanan, Tagihan listrik)." },
+        "templateKind": { "type": "string", "enum": ["SALARY", "UTILITY", "INSTALLMENT", "RENT", "OPERATIONAL", "CUSTOM"], "description": "Preset category kind." },
+        "type": { "type": "string", "enum": ["INCOME", "EXPENSE"], "description": "INCOME or EXPENSE." },
+        "categoryId": { "type": "string", "description": "Category ID." },
+        "categoryName": { "type": "string", "description": "Category display name." },
+        "amount": { "type": "integer", "description": "Nominal in Rupiah (> 0)." },
+        "paymentMethod": { "type": "string", "description": "Payment method." },
+        "frequency": { "type": "string", "enum": ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"], "description": "Recurrence interval." },
+        "nextDueEpochMillis": { "type": "integer", "description": "Next scheduled due date in epoch milliseconds." },
+        "nextDueFormatted": { "type": "string", "description": "Next due date formatted DD/MM/YYYY." },
+        "autoCreateEnabled": { "type": "boolean", "description": "Automatically post transaction when due." },
+        "reminderEnabled": { "type": "boolean", "description": "Enable reminder notification before/on due date." },
+        "active": { "type": "boolean", "description": "Whether schedule is active." },
+        "lastExecutedEpochMillis": { "type": "integer", "description": "Optional epoch millis of last executed transaction." },
+        "notes": { "type": "string", "description": "Optional schedule notes." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "userId",
+        "title",
+        "templateKind",
+        "type",
+        "categoryId",
+        "categoryName",
+        "amount",
+        "paymentMethod",
+        "frequency",
+        "nextDueEpochMillis",
+        "nextDueFormatted",
+        "autoCreateEnabled",
+        "reminderEnabled",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and Google Spreadsheet integration settings."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "User-scoped financial transactions (income & expense)."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/TransactionCategory" },
+      "description": "User-scoped income and expense categories."
+    },
+    "/users/{userId}/savings_goals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "User-scoped savings goals."
+    },
+    "/users/{userId}/savings_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/SavingsEntry" },
+      "description": "User-scoped savings deposits and withdrawals."
+    },
+    "/users/{userId}/recurring_transactions/{recurringId}": {
+      "schema": { "$ref": "#/entities/RecurringTransaction" },
+      "description": "User-scoped automated recurring transaction schedules and reminders."
+    }
+  }
+}

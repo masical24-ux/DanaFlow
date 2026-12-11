@@ -1,0 +1,6 @@
+{
+  "name": "DanaFlow",
+  "description": "Sistem pencatatan keuangan digital (Cashflow Management System) dengan saldo awal, sinkronisasi Google Spreadsheet, dashboard interaktif, riwayat transaksi, dan ekspor laporan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
